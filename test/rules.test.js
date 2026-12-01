@@ -1,5 +1,7 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {makeBag,newState,validatePlacement} from '../server/src/game/rules.js';import {renderBoardPng} from '../server/src/game/board-image.js';
-test('sac: 106 tuiles',()=>assert.equal(makeBag().length,106));
+import test from 'node:test';import assert from 'node:assert/strict';import {makeBag,newState,validatePlacement,special,validEquations} from '../server/src/game/rules.js';import {makeBag as makeClientBag,special as clientSpecial,validEquations as clientEquations,ops as clientOps} from '../public/game-rules.js';import {renderBoardPng} from '../server/src/game/board-image.js';
+test('sac: 106 tuiles identiques côté serveur et navigateur',()=>{assert.equal(makeBag().length,106);assert.deepEqual(makeClientBag(),makeBag())});
+test('le navigateur et le serveur partagent les cases et équations',()=>{const state=newState();assert.deepEqual(Array.from({length:14},(_,row)=>Array.from({length:14},(_,col)=>clientSpecial(row,col))),Array.from({length:14},(_,row)=>Array.from({length:14},(_,col)=>special(row,col))));state.board[6][8]=3;assert.deepEqual(clientEquations(state.board,6,9,5),validEquations(state.board,6,9,5))});
+test('les données de règles partagées ne sont pas modifiables depuis un consommateur',()=>{assert.equal(Object.isFrozen(clientOps),true);assert.equal(Object.isFrozen(clientOps['+'][0]),true)});
 test('capture du plateau produite en PNG sans exposer les chevalets',()=>{const state=newState();const image=renderBoardPng(state.board);assert.equal(image.subarray(1,4).toString(),'PNG');assert.equal(image.readUInt32BE(16),434);assert.equal(image.readUInt32BE(20),434)});
 test('capture du plateau refuse un plateau invalide',()=>assert.throws(()=>renderBoardPng([]),/Plateau invalide/));
 test('plateau et cases obligatoires',()=>{const s=newState();assert.equal(s.board[6][6],1);assert.equal(validatePlacement(s,1,4,3).reason,'operation_invalide')});

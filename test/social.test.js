@@ -6,6 +6,7 @@ import {registerGameSockets,registerSocialApi} from '../server/src/social.js';
 class MockSocket{
   constructor(userId){this.data={userId};this.handshake={headers:{cookie:`mathable_session=${userId}`}};this.handlers={};this.messages=[];this.rooms=new Set();}
   on(event,handler){this.handlers[event]=handler;}
+  once(event,handler){this.handlers[event]=handler;}
   emit(event,payload){this.messages.push({event,payload});}
   join(room){this.rooms.add(room);}
   async send(event,payload){return this.handlers[event](payload);}
@@ -63,6 +64,14 @@ function fixture(mode='turn',notifyTurn,notifyGameEvent){
   }
   return {game,connect};
 }
+
+test('les connexions Socket.IO par compte sont plafonnées',()=>{
+  const {connect}=fixture();
+  connect('player-a');
+  connect('player-a');
+  connect('player-a');
+  assert.throws(()=>connect('player-a'),/trop_de_connexions/);
+});
 
 test('une partie privée révèle seulement le chevalet du joueur connecté',async()=>{
   const {connect}=fixture();

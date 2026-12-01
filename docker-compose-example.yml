@@ -10,7 +10,6 @@ services:
       PGDATABASE: "${POSTGRES_DB:-mathable}"
       PGUSER: "${POSTGRES_USER:-mathable}"
       PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
-      SESSION_SECRET: "${SESSION_SECRET:?Set SESSION_SECRET in .env}"
       SMTP_HOST: "${SMTP_HOST:-}"
       SMTP_PORT: "${SMTP_PORT:-587}"
       SMTP_USER: "${SMTP_USER:-}"
@@ -32,7 +31,7 @@ services:
         max-file: "${LOG_MAX_FILES:-3}"
 
   mathable_db:
-    image: "${POSTGRES_IMAGE:-postgres:16-alpine}"
+    image: "${POSTGRES_IMAGE:-postgres:16.6-alpine}"
     container_name: mathable_db
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-mathable}"

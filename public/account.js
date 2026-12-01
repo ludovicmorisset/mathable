@@ -165,7 +165,9 @@ byId('forgotPasswordButton').onclick=()=>{
 document.querySelectorAll('[data-back-to-login]').forEach(button=>button.onclick=showLoginForm);
 byId('loginForm').onsubmit=async event=>{
   event.preventDefault();const form=new FormData(event.currentTarget);
-  try{await api('/api/auth/login',{method:'POST',body:JSON.stringify(Object.fromEntries(form))});location.reload();}
+  const credentials=Object.fromEntries(form);
+  credentials.remember=Boolean(form.get('remember'));
+  try{await api('/api/auth/login',{method:'POST',body:JSON.stringify(credentials)});location.reload();}
   catch(error){message(errorText(error));}
 };
 byId('registerForm').onsubmit=async event=>{

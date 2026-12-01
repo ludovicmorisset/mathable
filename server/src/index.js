@@ -1,25 +1,245 @@
 import 'dotenv/config';
-import express from 'express'; import http from 'node:http'; import helmet from 'helmet'; import rateLimit from 'express-rate-limit'; import {Server} from 'socket.io'; import pg from 'pg'; import bcrypt from 'bcryptjs'; import crypto from 'node:crypto'; import fs from 'node:fs/promises';
+import express from 'express';
+import http from 'node:http';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import {Server} from 'socket.io';
+import pg from 'pg';
+import crypto from 'node:crypto';
 import {makeBag} from './game/rules.js';
-import {renderBoardPng} from './game/board-image.js'; import {hashPassword,verifyPassword,validPassword,code,digest} from './auth.js';
+import {renderBoardPng} from './game/board-image.js';
+import {hashPassword,verifyPassword,validPassword,code,digest} from './auth.js';
 import {registerSocialApi,registerGameSockets} from './social.js';
 import {sendBrandedEmail,sendCodeEmail} from './email.js';
-const {Pool}=pg; const app=express(); const server=http.createServer(app); const io=new Server(server,{cors:{origin:false}}); const pool=new Pool(process.env.PGHOST?{host:process.env.PGHOST,port:Number(process.env.PGPORT||5432),database:process.env.PGDATABASE,user:process.env.PGUSER,password:process.env.PGPASSWORD}:{connectionString:process.env.DATABASE_URL});
-app.use(helmet({contentSecurityPolicy:false})); app.use(rateLimit({windowMs:15*60*1000,max:300,standardHeaders:true})); app.use(express.json({limit:'100kb'})); app.use(express.static('public'));
-const passwordRecoveryLimit=rateLimit({windowMs:15*60*1000,max:5,standardHeaders:true,legacyHeaders:false});
-const sessions=new Map();
-const sessionDuration=30*24*60*60*1000;
-function sessionId(req){return req.headers.cookie?.match(/(?:^|;\s*)mathable_session=([^;]+)/)?.[1]||null}
-function issueSessionCookie(res,rememberMe){const id=crypto.randomBytes(32).toString('hex');const expiresAt=rememberMe?new Date(Date.now()+sessionDuration):null;res.setHeader('Set-Cookie',`mathable_session=${id}; HttpOnly; SameSite=Lax; Path=/; ${expiresAt?`Max-Age=${Math.floor(sessionDuration/1000)}; `:''}${process.env.NODE_ENV==='production'?'Secure;':''}`);return {id,expiresAt}}
-async function resolveSession(id){if(!id)return null;const cached=sessions.get(id);if(cached&&(!cached.expiresAt||cached.expiresAt>Date.now()))return cached;if(cached)sessions.delete(id);const result=await pool.query('SELECT u.id,u.email,u.username,s.expires_at FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.session_hash=$1 AND s.expires_at>now()',[digest(id)]);if(!result.rowCount)return null;const user={id:result.rows[0].id,email:result.rows[0].email,username:result.rows[0].username,expiresAt:new Date(result.rows[0].expires_at).getTime()};sessions.set(id,user);return user}
-async function auth(req,res,next){try{const user=await resolveSession(sessionId(req));if(!user)return res.status(401).json({error:'authentification_requise'});req.user=user;next()}catch(error){console.error('Validation de session impossible:',error.message);res.status(503).json({error:'base_indisponible'})}}
+import {runMigrations} from './migrations.js';
+import {createAuthAttemptStore} from './auth-attempts.js';
 
-app.post('/api/auth/register',async(req,res)=>{const email=String(req.body.email||'').trim().toLowerCase(),username=String(req.body.username||'').trim().toLowerCase(),password=String(req.body.password||'');if(!email.includes('@')||!/^[a-z0-9_]{3,20}$/.test(username)||!validPassword(password))return res.status(400).json({error:'inscription_invalide'});if(!process.env.SMTP_HOST&&process.env.NODE_ENV==='production')return res.status(503).json({error:'smtp_requis'});let client,deliveryFailed=false;try{client=await pool.connect();await client.query('BEGIN');const h=await hashPassword(password),r=await client.query('INSERT INTO users(email,username,password_hash) VALUES($1,$2,$3) RETURNING id,email',[email,username,h]);const c=code();await client.query('INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'15 minutes\')',[r.rows[0].id,'verify',digest(c)]);let developmentCode=false;try{developmentCode=await sendCodeEmail(email,c)}catch(error){deliveryFailed=true;throw error}await client.query('COMMIT');res.status(201).json({message:'code_envoye',...(developmentCode?{developmentCode:c}:{})})}catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});res.status(deliveryFailed?503:400).json({error:deliveryFailed?'smtp_indisponible':'email_ou_pseudo_deja_utilise_ou_base_indisponible'})}finally{client?.release()}});
-app.post('/api/auth/verify',async(req,res)=>{const email=String(req.body.email||'').toLowerCase(),c=String(req.body.code||'');const r=await pool.query('SELECT u.id,vc.id code_id,vc.code_hash,vc.attempts FROM users u JOIN verification_codes vc ON vc.user_id=u.id WHERE u.email=$1 AND vc.purpose=\'verify\' AND vc.used_at IS NULL AND vc.expires_at>now() ORDER BY vc.id DESC LIMIT 1',[email]);if(!r.rowCount||r.rows[0].attempts>=5)return res.status(400).json({error:'code_expire_ou_bloque'});await pool.query('UPDATE verification_codes SET attempts=attempts+1 WHERE id=$1',[r.rows[0].code_id]);if(digest(c)!==r.rows[0].code_hash)return res.status(400).json({error:'code_incorrect'});await pool.query('UPDATE users SET verified=true WHERE id=$1',[r.rows[0].id]);await pool.query('UPDATE verification_codes SET used_at=now() WHERE id=$1',[r.rows[0].code_id]);res.json({message:'compte_valide'})});
-app.post('/api/auth/password-reset/request',passwordRecoveryLimit,async(req,res)=>{const email=String(req.body.email||'').trim().toLowerCase(),response={message:'si_compte_verifie_code_envoye'};if(!email.includes('@'))return res.json(response);let client;try{const user=await pool.query('SELECT id FROM users WHERE email=$1 AND verified=true',[email]);if(!user.rowCount||(!process.env.SMTP_HOST&&process.env.NODE_ENV==='production'))return res.json(response);client=await pool.connect();await client.query('BEGIN');await client.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL',[user.rows[0].id,'password_reset']);const c=code();await client.query('INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'15 minutes\')',[user.rows[0].id,'password_reset',digest(c)]);const developmentCode=await sendCodeEmail(email,c,{subject:'Réinitialisation du mot de passe Mathable',title:'Réinitialisez votre mot de passe',message:'Utilisez ce code pour choisir un nouveau mot de passe. Il expire dans 15 minutes.'});await client.query('COMMIT');res.json({...response,...(developmentCode?{developmentCode:c}:{})})}catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});console.error('Demande de réinitialisation impossible:',error.message);res.json(response)}finally{client?.release()}});
-app.post('/api/auth/password-reset/confirm',passwordRecoveryLimit,async(req,res)=>{const email=String(req.body.email||'').trim().toLowerCase(),c=String(req.body.code||''),password=String(req.body.password||'');if(!email.includes('@')||!/^\d{6}$/.test(c)||!validPassword(password))return res.status(400).json({error:'reinitialisation_invalide'});let client;try{client=await pool.connect();await client.query('BEGIN');const result=await client.query('SELECT u.id,vc.id code_id,vc.code_hash,vc.attempts FROM users u JOIN verification_codes vc ON vc.user_id=u.id WHERE u.email=$1 AND u.verified=true AND vc.purpose=\'password_reset\' AND vc.used_at IS NULL AND vc.expires_at>now() ORDER BY vc.id DESC LIMIT 1 FOR UPDATE OF vc',[email]);if(!result.rowCount||result.rows[0].attempts>=5){await client.query('ROLLBACK');return res.status(400).json({error:'code_expire_ou_bloque'})}const row=result.rows[0];await client.query('UPDATE verification_codes SET attempts=attempts+1 WHERE id=$1',[row.code_id]);if(digest(c)!==row.code_hash){await client.query('COMMIT');return res.status(400).json({error:'code_incorrect'})}const passwordHash=await hashPassword(password);await client.query('UPDATE users SET password_hash=$1 WHERE id=$2',[passwordHash,row.id]);await client.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL',[row.id,'password_reset']);await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[row.id]);await client.query('COMMIT');for(const [sessionId,user] of sessions)if(user.id===row.id)sessions.delete(sessionId);res.json({message:'mot_de_passe_modifie'})}catch(error){if(client)await client.query('ROLLBACK').catch(()=>{});console.error('Confirmation de réinitialisation impossible:',error.message);res.status(500).json({error:'requete_impossible'})}finally{client?.release()}});
-app.post('/api/auth/login',async(req,res)=>{const email=String(req.body.email||'').trim().toLowerCase(),r=await pool.query('SELECT * FROM users WHERE email=$1',[email]);if(!r.rowCount||!r.rows[0].verified||!(await verifyPassword(String(req.body.password||''),r.rows[0].password_hash)))return res.status(401).json({error:'identifiants_invalides'});const rememberMe=req.body.remember==='on'||req.body.remember===true;const {id:sessionId,expiresAt}=issueSessionCookie(res,rememberMe);const user={id:r.rows[0].id,email,username:r.rows[0].username,...(expiresAt?{expiresAt:expiresAt.getTime()}:{})};sessions.set(sessionId,user);if(rememberMe)await pool.query('INSERT INTO auth_sessions(session_hash,user_id,expires_at) VALUES($1,$2,$3) ON CONFLICT(session_hash) DO UPDATE SET user_id=EXCLUDED.user_id,expires_at=EXCLUDED.expires_at',[digest(sessionId),user.id,expiresAt]);res.json({email,username:r.rows[0].username})});
-app.post('/api/auth/logout',async(req,res)=>{const id=sessionId(req);if(id){sessions.delete(id);await pool.query('DELETE FROM auth_sessions WHERE session_hash=$1',[digest(id)]).catch(error=>console.error('Suppression de session impossible:',error.message))}res.setHeader('Set-Cookie',`mathable_session=; Max-Age=0; HttpOnly; SameSite=Lax; Path=/; ${process.env.NODE_ENV==='production'?'Secure;':''}`);res.json({ok:true})});
+const {Pool}=pg;
+const app=express();
+const server=http.createServer(app);
+const io=new Server(server,{cors:{origin:false}});
+const pool=new Pool(process.env.PGHOST?{
+  host:process.env.PGHOST,
+  port:Number(process.env.PGPORT||5432),
+  database:process.env.PGDATABASE,
+  user:process.env.PGUSER,
+  password:process.env.PGPASSWORD
+}:{connectionString:process.env.DATABASE_URL});
+
+app.use(helmet({contentSecurityPolicy:{
+  reportOnly:true,
+  directives:{
+    defaultSrc:["'self'"],
+    scriptSrc:["'self'","'unsafe-inline'"],
+    styleSrc:["'self'","'unsafe-inline'",'https://fonts.googleapis.com'],
+    styleSrcAttr:["'unsafe-inline'"],
+    fontSrc:["'self'",'https://fonts.gstatic.com','data:'],
+    imgSrc:["'self'",'data:'],
+    connectSrc:["'self'",'ws:','wss:'],
+    objectSrc:["'none'"],
+    baseUri:["'self'"]
+  }
+}}));
+app.use(rateLimit({windowMs:15*60*1000,max:300,standardHeaders:true,legacyHeaders:false}));
+app.use(express.json({limit:'100kb'}));
+app.use(express.static('public'));
+
+const authenticationLimit=rateLimit({windowMs:15*60*1000,max:10,standardHeaders:true,legacyHeaders:false,passOnStoreError:false});
+const verificationLimit=rateLimit({windowMs:15*60*1000,max:10,standardHeaders:true,legacyHeaders:false,passOnStoreError:false});
+const passwordRecoveryLimit=rateLimit({windowMs:15*60*1000,max:5,standardHeaders:true,legacyHeaders:false,passOnStoreError:false});
+const authAttempts=createAuthAttemptStore(pool);
+const sessions=new Map();
+const accountLimit=(field,limit=10,namespace=field)=>async(req,res,next)=>{
+  const value=String(req.body?.[field]||'').trim().toLowerCase();
+  if(!value)return next();
+  try{
+    const attempts=await authAttempts.increment(namespace,value);
+    if(attempts>limit)return res.status(429).json({error:'trop_de_tentatives'});
+    next();
+  }catch(error){
+    console.error('Limitation des tentatives indisponible:',error.message);
+    res.status(503).json({error:'service_indisponible'});
+  }
+};
+const sessionDuration=30*24*60*60*1000;
+const sessionCacheLimit=10000;
+const cacheSessionTimer=setInterval(()=>{
+  const now=Date.now();
+  for(const [id,user] of sessions)if(user.expiresAt<=now)sessions.delete(id);
+},5*60*1000);
+cacheSessionTimer.unref();
+const asyncHandler=handler=>(req,res,next)=>Promise.resolve(handler(req,res,next)).catch(next);
+
+for(const method of ['get','post','put','patch','delete']){
+  const register=app[method].bind(app);
+  app[method]=(path,...handlers)=>register(path,...handlers.map(handler=>typeof handler==='function'?asyncHandler(handler):handler));
+}
+
+function cacheSession(id,user){
+  sessions.delete(id);
+  sessions.set(id,user);
+  while(sessions.size>sessionCacheLimit)sessions.delete(sessions.keys().next().value);
+}
+
+function sessionId(req){return req.headers.cookie?.match(/(?:^|;\s*)mathable_session=([^;]+)/)?.[1]||null}
+function issueSessionCookie(res,rememberMe){
+  const id=crypto.randomBytes(32).toString('hex');
+  const expiresAt=new Date(Date.now()+sessionDuration);
+  const persistent=rememberMe?`Max-Age=${Math.floor(sessionDuration/1000)}; `:'';
+  res.setHeader('Set-Cookie',`mathable_session=${id}; HttpOnly; SameSite=Lax; Path=/; ${persistent}${process.env.NODE_ENV==='production'?'Secure;':''}`);
+  return {id,expiresAt};
+}
+async function resolveSession(id){
+  if(!id)return null;
+  const cached=sessions.get(id);
+  if(cached&&cached.expiresAt>Date.now())return cached;
+  if(cached)sessions.delete(id);
+  const result=await pool.query('SELECT u.id,u.email,u.username,s.expires_at FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.session_hash=$1 AND s.expires_at>now()',[digest(id)]);
+  if(!result.rowCount)return null;
+  const user={id:result.rows[0].id,email:result.rows[0].email,username:result.rows[0].username,expiresAt:new Date(result.rows[0].expires_at).getTime()};
+  cacheSession(id,user);
+  return user;
+}
+async function auth(req,res,next){
+  try{
+    const user=await resolveSession(sessionId(req));
+    if(!user)return res.status(401).json({error:'authentification_requise'});
+    req.user=user;
+    next();
+  }catch(error){
+    console.error('Validation de session impossible:',error.message);
+    res.status(503).json({error:'base_indisponible'});
+  }
+}
+
+app.post('/api/auth/register',authenticationLimit,accountLimit('email',10,'register-email'),async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase();
+  const username=String(req.body.username||'').trim().toLowerCase();
+  const password=String(req.body.password||'');
+  if(!email.includes('@')||!/^[a-z0-9_]{3,20}$/.test(username)||!validPassword(password))return res.status(400).json({error:'inscription_invalide'});
+  if(!process.env.SMTP_HOST&&process.env.NODE_ENV==='production')return res.status(503).json({error:'smtp_requis'});
+  let client,deliveryFailed=false;
+  try{
+    client=await pool.connect();
+    await client.query('BEGIN');
+    const passwordHash=await hashPassword(password);
+    const result=await client.query('INSERT INTO users(email,username,password_hash) VALUES($1,$2,$3) RETURNING id,email',[email,username,passwordHash]);
+    const verificationCode=code();
+    await client.query('INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'15 minutes\')',[result.rows[0].id,'verify',digest(verificationCode)]);
+    let developmentCode=false;
+    try{developmentCode=await sendCodeEmail(email,verificationCode)}catch(error){deliveryFailed=true;throw error}
+    await client.query('COMMIT');
+    res.status(201).json({message:'code_envoye',...(developmentCode?{developmentCode:verificationCode}:{})});
+  }catch(error){
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    res.status(deliveryFailed?503:400).json({error:deliveryFailed?'smtp_indisponible':'email_ou_pseudo_deja_utilise_ou_base_indisponible'});
+  }finally{client?.release()}
+});
+
+app.post('/api/auth/verify',verificationLimit,accountLimit('email',10,'verify-email'),async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase();
+  const value=String(req.body.code||'');
+  let client;
+  try{
+    client=await pool.connect();
+    await client.query('BEGIN');
+    const result=await client.query(`SELECT u.id,vc.id code_id,vc.code_hash,vc.attempts FROM users u JOIN verification_codes vc ON vc.user_id=u.id
+      WHERE u.email=$1 AND vc.purpose='verify' AND vc.used_at IS NULL AND vc.expires_at>now() ORDER BY vc.id DESC LIMIT 1 FOR UPDATE OF vc`,[email]);
+    if(!result.rowCount||result.rows[0].attempts>=5){await client.query('ROLLBACK');return res.status(400).json({error:'code_expire_ou_bloque'})}
+    const row=result.rows[0];
+    await client.query('UPDATE verification_codes SET attempts=attempts+1 WHERE id=$1',[row.code_id]);
+    if(digest(value)!==row.code_hash){await client.query('COMMIT');return res.status(400).json({error:'code_incorrect'})}
+    await authAttempts.reset('verify-email',email);
+    await client.query('UPDATE users SET verified=true WHERE id=$1',[row.id]);
+    await client.query('UPDATE verification_codes SET used_at=now() WHERE id=$1',[row.code_id]);
+    await client.query('COMMIT');
+    res.json({message:'compte_valide'});
+  }catch(error){
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    throw error;
+  }finally{client?.release()}
+});
+
+app.post('/api/auth/password-reset/request',passwordRecoveryLimit,accountLimit('email',5,'password-reset-request'),async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase();
+  const response={message:'si_compte_verifie_code_envoye'};
+  if(!email.includes('@'))return res.json(response);
+  let client;
+  try{
+    const user=await pool.query('SELECT id FROM users WHERE email=$1 AND verified=true',[email]);
+    if(!user.rowCount||(!process.env.SMTP_HOST&&process.env.NODE_ENV==='production'))return res.json(response);
+    client=await pool.connect();
+    await client.query('BEGIN');
+    await client.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL',[user.rows[0].id,'password_reset']);
+    const verificationCode=code();
+    await client.query('INSERT INTO verification_codes(user_id,purpose,code_hash,expires_at) VALUES($1,$2,$3,now()+interval \'15 minutes\')',[user.rows[0].id,'password_reset',digest(verificationCode)]);
+    const developmentCode=await sendCodeEmail(email,verificationCode,{subject:'Réinitialisation du mot de passe Mathable',title:'Réinitialisez votre mot de passe',message:'Utilisez ce code pour choisir un nouveau mot de passe. Il expire dans 15 minutes.'});
+    await client.query('COMMIT');
+    res.json({...response,...(developmentCode?{developmentCode:verificationCode}:{})});
+  }catch(error){
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    console.error('Demande de réinitialisation impossible:',error.message);
+    res.json(response);
+  }finally{client?.release()}
+});
+
+app.post('/api/auth/password-reset/confirm',passwordRecoveryLimit,accountLimit('email',5,'password-reset'),async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase();
+  const verificationCode=String(req.body.code||'');
+  const password=String(req.body.password||'');
+  if(!email.includes('@')||!/^\\d{6}$/.test(verificationCode)||!validPassword(password))return res.status(400).json({error:'reinitialisation_invalide'});
+  let client;
+  try{
+    client=await pool.connect();
+    await client.query('BEGIN');
+    const result=await client.query(`SELECT u.id,vc.id code_id,vc.code_hash,vc.attempts FROM users u JOIN verification_codes vc ON vc.user_id=u.id
+      WHERE u.email=$1 AND u.verified=true AND vc.purpose='password_reset' AND vc.used_at IS NULL AND vc.expires_at>now()
+      ORDER BY vc.id DESC LIMIT 1 FOR UPDATE OF vc`,[email]);
+    if(!result.rowCount||result.rows[0].attempts>=5){await client.query('ROLLBACK');return res.status(400).json({error:'code_expire_ou_bloque'})}
+    const row=result.rows[0];
+    await client.query('UPDATE verification_codes SET attempts=attempts+1 WHERE id=$1',[row.code_id]);
+    if(digest(verificationCode)!==row.code_hash){await client.query('COMMIT');return res.status(400).json({error:'code_incorrect'})}
+    await authAttempts.reset('password-reset',email);
+    const passwordHash=await hashPassword(password);
+    await client.query('UPDATE users SET password_hash=$1 WHERE id=$2',[passwordHash,row.id]);
+    await client.query('UPDATE verification_codes SET used_at=now() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL',[row.id,'password_reset']);
+    await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[row.id]);
+    await client.query('COMMIT');
+    for(const [id,user] of sessions)if(user.id===row.id)sessions.delete(id);
+    res.json({message:'mot_de_passe_modifie'});
+  }catch(error){
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    console.error('Confirmation de réinitialisation impossible:',error.message);
+    res.status(500).json({error:'requete_impossible'});
+  }finally{client?.release()}
+});
+
+app.post('/api/auth/login',authenticationLimit,accountLimit('email',10,'login-email'),async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase();
+  const result=await pool.query('SELECT * FROM users WHERE email=$1',[email]);
+  if(!result.rowCount||!result.rows[0].verified||!(await verifyPassword(String(req.body.password||''),result.rows[0].password_hash)))return res.status(401).json({error:'identifiants_invalides'});
+  await authAttempts.reset('login-email',email);
+  const rememberMe=req.body.remember==='on'||req.body.remember===true;
+  const {id:sessionId,expiresAt}=issueSessionCookie(res,rememberMe);
+  const sessionExpiresAt=rememberMe?expiresAt:new Date(Date.now()+2*60*60*1000);
+  const user={id:result.rows[0].id,email,username:result.rows[0].username,expiresAt:sessionExpiresAt.getTime()};
+  try{
+    await pool.query('INSERT INTO auth_sessions(session_hash,user_id,expires_at) VALUES($1,$2,$3) ON CONFLICT(session_hash) DO UPDATE SET user_id=EXCLUDED.user_id,expires_at=EXCLUDED.expires_at',[digest(sessionId),user.id,sessionExpiresAt]);
+  }catch(error){
+    res.setHeader('Set-Cookie',`mathable_session=; Max-Age=0; HttpOnly; SameSite=Lax; Path=/; ${process.env.NODE_ENV==='production'?'Secure;':''}`);
+    throw error;
+  }
+  cacheSession(sessionId,user);
+  res.json({email,username:result.rows[0].username});
+});
+
+app.post('/api/auth/logout',async(req,res)=>{
+  const id=sessionId(req);
+  if(id){sessions.delete(id);await pool.query('DELETE FROM auth_sessions WHERE session_hash=$1',[digest(id)]).catch(error=>console.error('Suppression de session impossible:',error.message))}
+  res.setHeader('Set-Cookie',`mathable_session=; Max-Age=0; HttpOnly; SameSite=Lax; Path=/; ${process.env.NODE_ENV==='production'?'Secure;':''}`);
+  res.json({ok:true});
+});
+
 async function notifyGameCreated({gameId,createdBy}){
   const result=await pool.query(`SELECT g.code,g.mode,gp.user_id,u.email,u.username FROM games g
     JOIN game_players gp ON gp.game_id=g.id JOIN users u ON u.id=gp.user_id
@@ -42,7 +262,7 @@ async function notifyTurn({gameId,userId}){
   await sendBrandedEmail({to:player.email,subject:'À votre tour de jouer sur Mathable',title:'C’est à votre tour',message:`${player.opponent} a terminé son tour. Connectez-vous à Mathable pour jouer.`,details:[['Partie',player.code]],inlineImage:{filename:'plateau-mathable.png',content:renderBoardPng(player.board),contentType:'image/png',cid:'mathable-board'}});
 }
 async function notifyGameEvent({gameId,state,event,requesterSeat}){
-  const result=await pool.query(`SELECT gp.seat,u.email,u.username FROM game_players gp JOIN users u ON u.id=gp.user_id WHERE gp.game_id=$1 ORDER BY gp.seat`,[gameId]);
+  const result=await pool.query('SELECT gp.seat,u.email,u.username FROM game_players gp JOIN users u ON u.id=gp.user_id WHERE gp.game_id=$1 ORDER BY gp.seat',[gameId]);
   if(result.rowCount!==2)return;
   const players=result.rows;
   if(event==='abandon-request'){
@@ -60,7 +280,29 @@ async function notifyGameEvent({gameId,state,event,requesterSeat}){
   const message=state.abandoned?`La partie s’est terminée d’un commun accord. ${resultLabel}.`:`${resultLabel}.`;
   await Promise.all(players.map((player,index)=>sendBrandedEmail({to:player.email,subject:'Résultat de votre partie Mathable',title:'Partie terminée',message,details:[['Votre score',scores[index]],['Score de '+players[1-index].username,scores[1-index]],['Résultat',resultLabel],['Partie',state.code]]})));
 }
+
 registerSocialApi(app,{pool,auth,notifyGameCreated});
 app.get('/api/health',(req,res)=>res.json({ok:true,bag:makeBag().length}));
+app.use((error,req,res,next)=>{
+  console.error('Erreur de requête:',error.message);
+  if(res.headersSent)return next(error);
+  res.status(500).json({error:'requete_impossible'});
+});
 registerGameSockets(io,{pool,sessions,resolveSession,notifyTurn,notifyGameEvent});
-async function boot(){try{await pool.query(await fs.readFile(new URL('../migrations/001_init.sql',import.meta.url),'utf8'));}catch(error){console.error('Migration PostgreSQL impossible:',error.message);await pool.end().catch(()=>{});process.exitCode=1;return}const port=Number(process.env.PORT||3000);server.listen(port,()=>console.log(`Mathable écoute sur ${port}`));}boot();
+
+async function boot(){
+  try{await runMigrations(pool)}catch(error){
+    console.error('Migration PostgreSQL impossible:',error.message);
+    await pool.end().catch(()=>{});
+    process.exitCode=1;
+    return;
+  }
+  await pool.query('DELETE FROM auth_sessions WHERE expires_at<=now()').catch(error=>console.error('Nettoyage de sessions impossible:',error.message));
+  const sessionCleanup=setInterval(()=>pool.query('DELETE FROM auth_sessions WHERE expires_at<=now()').catch(error=>console.error('Nettoyage de sessions impossible:',error.message)),60*60*1000);
+  sessionCleanup.unref();
+  const accountAttemptCleanup=setInterval(()=>authAttempts.cleanup().catch(error=>console.error('Nettoyage des tentatives impossible:',error.message)),60*1000);
+  accountAttemptCleanup.unref();
+  const port=Number(process.env.PORT||3000);
+  server.listen(port,()=>console.log(`Mathable écoute sur ${port}`));
+}
+boot();

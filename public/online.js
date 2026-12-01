@@ -1,19 +1,11 @@
+import {special,starters,requiredOperations,validEquations as calculateEquations} from './game-rules.js';
+
 'use strict';
 
 (()=>{
   const $=id=>document.getElementById(id);
   const code=new URLSearchParams(location.search).get('code')?.toUpperCase();
   const board=$('onlineBoard');
-  const specialCells={
-    x3:[[0,0],[0,6],[0,7],[0,13],[13,0],[13,6],[13,7],[13,13],[6,0],[7,0],[6,13],[7,13]],
-    x2:[[1,1],[2,2],[3,3],[4,4],[1,12],[2,11],[3,10],[4,9],[9,4],[10,3],[11,2],[12,1],[9,9],[10,10],[11,11],[12,12]],
-    '÷':[[1,4],[1,9],[4,1],[4,12],[9,1],[9,12],[12,4],[12,9]],
-    '−':[[2,5],[2,8],[5,2],[5,11],[8,2],[8,11],[11,5],[11,8]],
-    '+':[[3,6],[4,7],[6,4],[7,3],[6,10],[7,9],[9,6],[10,7]],
-    '×':[[3,7],[4,6],[6,3],[7,4],[6,9],[7,10],[9,7],[10,6]]
-  };
-  const starters=[[6,6],[6,7],[7,6],[7,7]];
-  const requiredOperations={'+':'addition','−':'soustraction','×':'multiplication','÷':'division'};
   let state=null;
   let selected=null;
   let exchangeMode=false;
@@ -44,27 +36,10 @@
   }
   const socket=io({autoConnect:false});
 
-  function squareType(row,col){
-    for(const [type,cells] of Object.entries(specialCells))if(cells.some(cell=>cell[0]===row&&cell[1]===col))return type;
-    return row>=6&&row<=7&&col>=6&&col<=7?'center':'normal';
-  }
-  function validEquations(row,col,value){
-    const equations=[];
-    for(const [dr,dc] of [[-1,0],[1,0],[0,-1],[0,1]]){
-      const first=state.board[row+dr]?.[col+dc],second=state.board[row+2*dr]?.[col+2*dc];
-      if(typeof first!=='number'||typeof second!=='number')continue;
-      const types=[];
-      if(value===first+second)types.push('addition');
-      if(value===Math.abs(first-second))types.push('soustraction');
-      if(value===first*second)types.push('multiplication');
-      if((second!==0&&first%second===0&&value===first/second)||(first!==0&&second%first===0&&value===second/first))types.push('division');
-      if(types.length)equations.push({types});
-    }
-    return equations;
-  }
+  function squareType(row,col){return special(row,col)}
   function placementAt(row,col,value){
     if(row<0||row>=14||col<0||col>=14||state.board[row][col]!==null)return null;
-    const type=squareType(row,col),required=requiredOperations[type],equations=validEquations(row,col,value);
+    const type=squareType(row,col),required=requiredOperations[type],equations=calculateEquations(state.board,row,col,value);
     const scoringEquations=required?equations.filter(equation=>equation.types.includes(required)):equations;
     if(!scoringEquations.length)return null;
     return {points:value*scoringEquations.length*(type==='x2'?2:type==='x3'?3:1)};

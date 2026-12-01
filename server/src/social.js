@@ -130,12 +130,33 @@ export function registerSocialApi(app,{pool,auth,notifyGameCreated}){
 }
 
 export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent,resolveSession}){
+  const socketLimiters=new Map();
   io.use((socket,next)=>{
     const sessionId=cookieValue(socket.handshake.headers.cookie,'mathable_session');
     const cached=sessionId&&sessions.get(sessionId);
-    if(cached&&(!cached.expiresAt||cached.expiresAt>Date.now())){socket.data.userId=cached.id;return next()}
+    const authenticate=user=>{
+      if(!user)return next(new Error('authentification_requise'));
+      const now=Date.now(),userId=user.id;
+      for(const [id,limiter] of socketLimiters)if(limiter.expiresAt<=now){clearTimeout(limiter.timer);socketLimiters.delete(id)}
+      if(!socketLimiters.has(userId)&&socketLimiters.size>=10000)return next(new Error('trop_de_connexions'));
+      socket.data.userId=userId;
+      let limiter=socketLimiters.get(userId);
+      if(limiter&&limiter.expiresAt<=now){clearTimeout(limiter.timer);socketLimiters.delete(userId);limiter=null}
+      if(!limiter){
+        limiter={active:0,expiresAt:now+15*60*1000};
+        limiter.timer=setTimeout(()=>{
+          if(socketLimiters.get(userId)===limiter)socketLimiters.delete(userId);
+        },15*60*1000);
+        limiter.timer.unref();
+        socketLimiters.set(userId,limiter);
+      }
+      if(limiter.active>=3)return next(new Error('trop_de_connexions'));
+      limiter.active++;
+      next();
+    };
+    if(cached&&(!cached.expiresAt||cached.expiresAt>Date.now()))return authenticate(cached);
     if(!sessionId||!resolveSession)return next(new Error('authentification_requise'));
-    resolveSession(sessionId).then(user=>{if(!user)return next(new Error('authentification_requise'));socket.data.userId=user.id;next()}).catch(next);
+    resolveSession(sessionId).then(authenticate).catch(next);
   });
 
   async function sendState(gameId){
@@ -154,7 +175,28 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
   }
 
   io.on('connection',socket=>{
+    const register=socket.on.bind(socket);
+    let eventWindow={startedAt:Date.now(),count:0};
+    socket.on=(event,handler)=>register(event,(...args)=>{
+      if(event.startsWith('game:')){
+        const now=Date.now();
+        if(now-eventWindow.startedAt>=10000)eventWindow={startedAt:now,count:0};
+        if(eventWindow.count>=60){socket.emit('game:error',{error:'trop_de_requetes'});return}
+        eventWindow.count++;
+      }
+      return Promise.resolve().then(()=>handler(...args)).catch(error=>{
+        console.error(`Erreur Socket.IO (${event}):`,error.message);
+        if(event.startsWith('game:'))socket.emit('game:error',{error:'requete_impossible'});
+      });
+    });
     socket.data.gameSeats={};
+    socket.once('disconnect',()=>{
+      const limiter=socketLimiters.get(socket.data.userId);
+      if(limiter){
+        limiter.active=Math.max(0,limiter.active-1);
+        if(!limiter.active){clearTimeout(limiter.timer);socketLimiters.delete(socket.data.userId)}
+      }
+    });
 
     socket.on('game:join',async({code}={})=>{
       const result=await pool.query(`SELECT g.id,g.code,g.mode,g.state,gp.seat,gp.user_id,u.username
@@ -200,7 +242,7 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
         await client.query('UPDATE games SET state=$1,updated_at=now() WHERE id=$2',[JSON.stringify(state),gameId]);
         await client.query('COMMIT');
       }catch(error){
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(rollbackError=>console.error('Rollback de partie impossible:',rollbackError.message));
         const publicError=['partie_introuvable','echange_invalide'].includes(error.message)?error.message:'coup_invalide';
         socket.emit('game:error',{error:publicError});
         return;
