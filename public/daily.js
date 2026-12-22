@@ -50,7 +50,9 @@ function renderBoard(){
     if(value!==null){cell.classList.add('filled');cell.setAttribute('aria-disabled','true');const tile=document.createElement('span');tile.className='daily-tile tile';tile.textContent=value;cell.append(tile)}
     else{
       if(cellType==='x2')cell.textContent='2×';else if(cellType==='x3')cell.textContent='3×';else if(['+','−','×','÷'].includes(cellType))cell.textContent=cellType;
-      cell.setAttribute('aria-disabled',String(selected===null||solved));
+      const canPlace=selected!==null&&!solved&&validatePlacement({board},row,col,rack[selected]).ok;
+      cell.setAttribute('aria-disabled',String(!canPlace));
+      cell.setAttribute('aria-label',`Ligne ${row+1}, colonne ${col+1}, ${specialLabel}${canPlace?', placement possible':''}`);
       cell.onclick=()=>place(row,col);
     }
     cell.onfocus=()=>{focusCell={row,col}};

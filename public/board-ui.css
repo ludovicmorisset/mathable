@@ -35,6 +35,7 @@
   border-radius:8px!important;
   background:var(--blue,#1565c0)!important;
 }
+.daily-board{background:#d0e4f6!important;border-color:#0d47a1!important}
 .online-cell,.cell,.daily-cell{
   position:relative;
   min-width:0;
