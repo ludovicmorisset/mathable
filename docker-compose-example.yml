@@ -5,6 +5,7 @@ services:
     environment:
       NODE_ENV: "${DOCKER_NODE_ENV:-production}"
       PORT: "${PORT:-3000}"
+      TRUST_PROXY: "${TRUST_PROXY:-}"
       PGHOST: "${POSTGRES_HOST:-mathable_db}"
       PGPORT: "${POSTGRES_PORT:-5432}"
       PGDATABASE: "${POSTGRES_DB:-mathable}"
@@ -16,7 +17,7 @@ services:
       SMTP_PASS: "${SMTP_PASS:-}"
       SMTP_FROM: "${SMTP_FROM:-noreply@example.invalid}"
     ports:
-      - "${PORT:-3000}:${PORT:-3000}"
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     depends_on:
       mathable_db:
         condition: service_healthy

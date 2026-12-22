@@ -4,12 +4,12 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width,initial-scale=1">
 	<title>Mathable · Jouez ensemble</title>
-	<meta name="description" content="Le jeu de tuiles qui stimule et renforce vos aptitudes en calcul. Jouez en solo ou défiez un ami en ligne.">
+	<meta name="description" content="Jouez à Mathable en solo, à deux sur le même écran ou en ligne. Relevez aussi un nouveau problème de calcul chaque jour.">
 	<link rel="icon" type="image/svg+xml" href="/mathable_logo.svg">
 	<meta property="og:type" content="website">
 	<meta property="og:site_name" content="Mathable">
 	<meta property="og:title" content="Mathable · Jouez ensemble">
-	<meta property="og:description" content="Le jeu de tuiles qui stimule et renforce vos aptitudes en calcul. Jouez en solo ou défiez un ami en ligne.">
+	<meta property="og:description" content="Jouez à Mathable en solo, à deux sur le même écran ou en ligne. Relevez aussi un nouveau problème de calcul chaque jour.">
 	<meta property="og:url" content="https://mathable.tessirom.fr/">
 	<meta property="og:image" content="https://mathable.tessirom.fr/share/mathable-og.png">
 	<meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 	<meta property="og:image:alt" content="Mathable, le jeu de calcul sur un plateau de tuiles">
 	<meta name="twitter:card" content="summary_large_image">
 	<meta name="twitter:title" content="Mathable · Jouez ensemble">
-	<meta name="twitter:description" content="Le jeu de tuiles qui stimule et renforce vos aptitudes en calcul.">
+	<meta name="twitter:description" content="Mathable en solo, à deux ou en ligne, avec un nouveau problème de calcul chaque jour.">
 	<meta name="twitter:image" content="https://mathable.tessirom.fr/share/mathable-og.png">
 	<link rel="stylesheet" href="/social.css">
 <style>
@@ -29,19 +29,20 @@
 	.home-kicker{margin:0 0 15px;color:var(--green);font-size:12px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase}
 	.home-title{margin:0;color:var(--ink);font:600 68px/1 'Space Grotesk',sans-serif;letter-spacing:0}
 	.home-subtitle{margin:17px 0 0;color:var(--muted);font-size:17px;line-height:1.5}
-	.home-options{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:56px auto 0;border-top:1px solid #172b3a30;border-bottom:1px solid #172b3a30;animation:home-arrive .65s .08s ease-out both}
+	.home-options{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:56px auto 0;border-top:1px solid #172b3a30;border-bottom:1px solid #172b3a30;animation:home-arrive .65s .08s ease-out both}.home-option:nth-child(3){grid-column:1/-1;border-left:0;border-top:1px solid #172b3a30}
 	.home-option{position:relative;min-height:142px;padding:25px 28px;display:grid;grid-template-columns:44px 1fr 24px;align-items:center;gap:16px;color:var(--ink);text-decoration:none;transition:background-color .18s ease,transform .18s ease}
 	.home-option+.home-option{border-left:1px solid #172b3a30}
 	.home-option:hover{background:#fff9;transform:translateY(-2px)}
 	.home-option:focus-visible{outline:3px solid var(--green);outline-offset:3px}
 	.home-option-mark{width:42px;height:42px;display:grid;place-items:center;background:var(--blue);color:#fff;border-radius:4px;font:600 20px 'Space Grotesk',sans-serif}
 	.home-option:last-child .home-option-mark{background:var(--yellow);color:var(--ink)}
+	.home-option:nth-child(3) .home-option-mark{background:var(--green);color:#fff}
 	.home-option strong,.home-option small{display:block}
 	.home-option strong{font:600 21px 'Space Grotesk',sans-serif}
 	.home-option small{margin-top:5px;color:var(--muted);font-size:13px;line-height:1.4}
 	.home-option-arrow{color:var(--green);font-size:22px}
 	@keyframes home-arrive{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
-	@media(max-width:600px){.home-main{width:calc(100% - 32px);min-height:calc(100svh - 60px);padding:45px 0 70px}.home-title{font-size:48px}.home-subtitle{font-size:15px}.home-options{grid-template-columns:1fr;margin-top:38px}.home-option{min-height:112px;padding:20px 14px}.home-option+.home-option{border-left:0;border-top:1px solid #172b3a30}.home-option strong{font-size:19px}}
+	@media(max-width:600px){.home-main{width:calc(100% - 32px);min-height:calc(100svh - 60px);padding:45px 0 70px}.home-title{font-size:48px}.home-subtitle{font-size:15px}.home-options{grid-template-columns:1fr;margin-top:38px}.home-option{min-height:112px;padding:20px 14px}.home-option+.home-option{border-left:0;border-top:1px solid #172b3a30}.home-option:nth-child(3){grid-column:auto}.home-option strong{font-size:19px}}
 </style>
 <link rel="stylesheet" href="/site-wallpaper.css">
 </head>
@@ -54,6 +55,7 @@
 		<nav class="home-options" aria-label="Choisir un mode de jeu">
 			<a class="home-option" href="/game.html"><span class="home-option-mark" aria-hidden="true">1P</span><span><strong>Partie solo</strong><small>Jouez contre l’ordinateur ou à deux sur le même écran.</small></span><span class="home-option-arrow" aria-hidden="true">→</span></a>
 			<a class="home-option" href="/account.html?intent=duel"><span class="home-option-mark" aria-hidden="true">2P</span><span><strong>Duel en ligne</strong><small>Connectez-vous ou créez un compte pour défier un ami.</small></span><span class="home-option-arrow" aria-hidden="true">→</span></a>
+			<a class="home-option" href="/daily.html"><span class="home-option-mark" aria-hidden="true">24h</span><span><strong>Problèmes</strong><small>Un nouveau défi chaque jour. Posez toutes les tuiles du chevalet.</small></span><span class="home-option-arrow" aria-hidden="true">→</span></a>
 		</nav>
 	</main>
 </body>

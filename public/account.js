@@ -64,6 +64,22 @@ function validateRegisterPassword(showError=false){
   passwordError.textContent=invalid?`Mot de passe incomplet : ajoutez ${missing.join(', ')}.`:'';
   return !invalid;
 }
+const resetPassword=byId('resetPassword');
+const resetPasswordError=byId('resetPasswordError');
+let resetPasswordValidationVisible=false;
+function validatePassword(value,input,error,showError=false){
+  if(showError)resetPasswordValidationVisible=true;
+  const missing=[];
+  if(value.length<10)missing.push('10 caractères minimum');
+  if(!/[A-Z]/.test(value))missing.push('une majuscule');
+  if(!/[a-z]/.test(value))missing.push('une minuscule');
+  if(!/\d/.test(value))missing.push('un chiffre');
+  const invalid=value.length>0&&missing.length>0;
+  input.setAttribute('aria-invalid',String(invalid));
+  error.hidden=!(resetPasswordValidationVisible&&invalid);
+  error.textContent=invalid?`Mot de passe incomplet : ajoutez ${missing.join(', ')}.`:'';
+  return !invalid;
+}
 function gameDate(game){return new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',year:'numeric'}).format(new Date(game.updated_at||game.created_at));}
 
 async function loadSocial(){
@@ -197,14 +213,18 @@ byId('forgotPasswordForm').onsubmit=async event=>{
     message(result.developmentCode?`Mode développement · code de réinitialisation : ${result.developmentCode}`:'Si un compte vérifié correspond à cette adresse, un code a été envoyé.',true);
   }catch(error){message(errorText(error));}
 };
+resetPassword.addEventListener('blur',()=>{if(resetPassword.value)validatePassword(resetPassword.value,resetPassword,resetPasswordError,true);});
+resetPassword.addEventListener('input',()=>{if(resetPasswordValidationVisible)validatePassword(resetPassword.value,resetPassword,resetPasswordError);});
 byId('resetPasswordForm').onsubmit=async event=>{
-  event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));
+  event.preventDefault();
+  if(!validatePassword(resetPassword.value,resetPassword,resetPasswordError,true)){message('Corrigez le mot de passe : 10 caractères minimum, une majuscule, une minuscule et un chiffre.');resetPassword.focus();return;}
+  const values=Object.fromEntries(new FormData(event.currentTarget));
   try{
     await api('/api/auth/password-reset/confirm',{method:'POST',body:JSON.stringify({email:pendingResetEmail,code:values.code,password:values.password})});
     showLoginForm();message('Mot de passe modifié. Vous pouvez vous connecter.',true);
   }catch(error){message(errorText(error));}
 };
-byId('logoutButton').onclick=async()=>{await api('/api/auth/logout',{method:'POST'});location.reload();};
+byId('logoutButton').onclick=async()=>{try{await api('/api/auth/logout',{method:'POST'});location.reload();}catch(error){message(errorText(error));}};
 byId('friendForm').onsubmit=async event=>{
   event.preventDefault();const username=new FormData(event.currentTarget).get('username');
   try{await api('/api/friends/requests',{method:'POST',body:JSON.stringify({username})});event.currentTarget.reset();message('Demande envoyée.',true);await loadSocial();}
@@ -225,10 +245,12 @@ byId('joinGameForm').onsubmit=async event=>{
   try{
     currentUser=await api('/api/me');
     if(!currentUser)throw new Error('authentification_requise');
-    byId('welcomeName').textContent=currentUser.username;
-    showSocial();
-    await loadSocial();
   }catch{
     showAuth();
+    return;
   }
+  byId('welcomeName').textContent=currentUser.username;
+  showSocial();
+  try{await loadSocial();}
+  catch(error){message(errorText(error));}
 })();

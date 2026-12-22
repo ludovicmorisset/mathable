@@ -8,14 +8,16 @@ import pg from 'pg';
 import crypto from 'node:crypto';
 import {makeBag} from './game/rules.js';
 import {renderBoardPng} from './game/board-image.js';
-import {hashPassword,verifyPassword,validPassword,code,digest} from './auth.js';
+import {hashPassword,verifyPassword,validPassword,validResetCode,parseTrustProxy,code,digest} from './auth.js';
 import {registerSocialApi,registerGameSockets} from './social.js';
 import {sendBrandedEmail,sendCodeEmail} from './email.js';
 import {runMigrations} from './migrations.js';
-import {createAuthAttemptStore} from './auth-attempts.js';
+import {createAuthAttemptStore,createPostgresRateLimitStore} from './auth-attempts.js';
 
 const {Pool}=pg;
 const app=express();
+const trustProxy=parseTrustProxy(process.env.TRUST_PROXY);
+if(trustProxy)app.set('trust proxy',trustProxy);
 const server=http.createServer(app);
 const io=new Server(server,{cors:{origin:false}});
 const pool=new Pool(process.env.PGHOST?{
@@ -40,13 +42,15 @@ app.use(helmet({contentSecurityPolicy:{
     baseUri:["'self'"]
   }
 }}));
-app.use(rateLimit({windowMs:15*60*1000,max:300,standardHeaders:true,legacyHeaders:false}));
+const ipRateLimitStore=createPostgresRateLimitStore(pool,{namespace:'global'});
+app.use(rateLimit({windowMs:15*60*1000,max:300,standardHeaders:true,legacyHeaders:false,store:ipRateLimitStore,passOnStoreError:false}));
 app.use(express.json({limit:'100kb'}));
 app.use(express.static('public'));
 
-const authenticationLimit=rateLimit({windowMs:15*60*1000,max:10,standardHeaders:true,legacyHeaders:false,passOnStoreError:false});
-const verificationLimit=rateLimit({windowMs:15*60*1000,max:10,standardHeaders:true,legacyHeaders:false,passOnStoreError:false});
-const passwordRecoveryLimit=rateLimit({windowMs:15*60*1000,max:5,standardHeaders:true,legacyHeaders:false,passOnStoreError:false});
+const ipLimit=(namespace,max)=>rateLimit({windowMs:15*60*1000,max,standardHeaders:true,legacyHeaders:false,passOnStoreError:false,store:createPostgresRateLimitStore(pool,{namespace})});
+const authenticationLimit=ipLimit('authentication',10);
+const verificationLimit=ipLimit('verification',10);
+const passwordRecoveryLimit=ipLimit('password-recovery',5);
 const authAttempts=createAuthAttemptStore(pool);
 const sessions=new Map();
 const accountLimit=(field,limit=10,namespace=field)=>async(req,res,next)=>{
@@ -89,10 +93,10 @@ function issueSessionCookie(res,rememberMe){
   res.setHeader('Set-Cookie',`mathable_session=${id}; HttpOnly; SameSite=Lax; Path=/; ${persistent}${process.env.NODE_ENV==='production'?'Secure;':''}`);
   return {id,expiresAt};
 }
-async function resolveSession(id){
+async function resolveSession(id,{refresh=false}={}){
   if(!id)return null;
   const cached=sessions.get(id);
-  if(cached&&cached.expiresAt>Date.now())return cached;
+  if(!refresh&&cached&&cached.expiresAt>Date.now())return cached;
   if(cached)sessions.delete(id);
   const result=await pool.query('SELECT u.id,u.email,u.username,s.expires_at FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.session_hash=$1 AND s.expires_at>now()',[digest(id)]);
   if(!result.rowCount)return null;
@@ -102,7 +106,7 @@ async function resolveSession(id){
 }
 async function auth(req,res,next){
   try{
-    const user=await resolveSession(sessionId(req));
+    const user=await resolveSession(sessionId(req),{refresh:true});
     if(!user)return res.status(401).json({error:'authentification_requise'});
     req.user=user;
     next();
@@ -132,7 +136,10 @@ app.post('/api/auth/register',authenticationLimit,accountLimit('email',10,'regis
     res.status(201).json({message:'code_envoye',...(developmentCode?{developmentCode:verificationCode}:{})});
   }catch(error){
     if(client)await client.query('ROLLBACK').catch(()=>{});
-    res.status(deliveryFailed?503:400).json({error:deliveryFailed?'smtp_indisponible':'email_ou_pseudo_deja_utilise_ou_base_indisponible'});
+    const duplicate=error.code==='23505';
+    const status=deliveryFailed?503:duplicate?409:500;
+    const publicError=deliveryFailed?'smtp_indisponible':duplicate?'email_ou_pseudo_deja_utilise':'requete_impossible';
+    res.status(status).json({error:publicError});
   }finally{client?.release()}
 });
 
@@ -187,7 +194,7 @@ app.post('/api/auth/password-reset/confirm',passwordRecoveryLimit,accountLimit('
   const email=String(req.body.email||'').trim().toLowerCase();
   const verificationCode=String(req.body.code||'');
   const password=String(req.body.password||'');
-  if(!email.includes('@')||!/^\\d{6}$/.test(verificationCode)||!validPassword(password))return res.status(400).json({error:'reinitialisation_invalide'});
+  if(!email.includes('@')||!validResetCode(verificationCode)||!validPassword(password))return res.status(400).json({error:'reinitialisation_invalide'});
   let client;
   try{
     client=await pool.connect();
@@ -206,11 +213,12 @@ app.post('/api/auth/password-reset/confirm',passwordRecoveryLimit,accountLimit('
     await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[row.id]);
     await client.query('COMMIT');
     for(const [id,user] of sessions)if(user.id===row.id)sessions.delete(id);
+    io.to(`user:${row.id}`).disconnectSockets(true);
     res.json({message:'mot_de_passe_modifie'});
   }catch(error){
     if(client)await client.query('ROLLBACK').catch(()=>{});
     console.error('Confirmation de réinitialisation impossible:',error.message);
-    res.status(500).json({error:'requete_impossible'});
+    res.status(503).json({error:'base_indisponible'});
   }finally{client?.release()}
 });
 
@@ -235,7 +243,16 @@ app.post('/api/auth/login',authenticationLimit,accountLimit('email',10,'login-em
 
 app.post('/api/auth/logout',async(req,res)=>{
   const id=sessionId(req);
-  if(id){sessions.delete(id);await pool.query('DELETE FROM auth_sessions WHERE session_hash=$1',[digest(id)]).catch(error=>console.error('Suppression de session impossible:',error.message))}
+  if(id){
+    try{
+      await pool.query('DELETE FROM auth_sessions WHERE session_hash=$1',[digest(id)]);
+      sessions.delete(id);
+      io.to(`session:${digest(id)}`).disconnectSockets(true);
+    }catch(error){
+      console.error('Suppression de session impossible:',error.message);
+      return res.status(503).json({error:'base_indisponible'});
+    }
+  }
   res.setHeader('Set-Cookie',`mathable_session=; Max-Age=0; HttpOnly; SameSite=Lax; Path=/; ${process.env.NODE_ENV==='production'?'Secure;':''}`);
   res.json({ok:true});
 });
@@ -286,7 +303,8 @@ app.get('/api/health',(req,res)=>res.json({ok:true,bag:makeBag().length}));
 app.use((error,req,res,next)=>{
   console.error('Erreur de requête:',error.message);
   if(res.headersSent)return next(error);
-  res.status(500).json({error:'requete_impossible'});
+  if(error.type==='entity.parse.failed'||error.type==='entity.too.large')return res.status(error.status||400).json({error:'requete_invalide'});
+  res.status(error.status>=400&&error.status<500?error.status:500).json({error:error.status>=400&&error.status<500?'requete_invalide':'requete_impossible'});
 });
 registerGameSockets(io,{pool,sessions,resolveSession,notifyTurn,notifyGameEvent});
 
@@ -302,6 +320,8 @@ async function boot(){
   sessionCleanup.unref();
   const accountAttemptCleanup=setInterval(()=>authAttempts.cleanup().catch(error=>console.error('Nettoyage des tentatives impossible:',error.message)),60*1000);
   accountAttemptCleanup.unref();
+  const ipLimitCleanup=setInterval(()=>pool.query('DELETE FROM ip_rate_limits WHERE reset_at<=now()').catch(error=>console.error('Nettoyage des limites IP impossible:',error.message)),60*1000);
+  ipLimitCleanup.unref();
   const port=Number(process.env.PORT||3000);
   server.listen(port,()=>console.log(`Mathable écoute sur ${port}`));
 }

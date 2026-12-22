@@ -17,6 +17,10 @@ function finishGame(state){
 
 function initialGameState(){
   const state=newState();
+  state.rackClearStreak=[0,0];
+  state.rackClearedThisTurn=[false,false];
+  state.rackClearEventId=0;
+  state.lastRackClear=null;
   state.bag=shuffle(state.bag);
   for(const hand of state.hands){
     while(hand.length<7&&state.bag.length)hand.push(state.bag.pop());
@@ -38,7 +42,19 @@ function publicState(state,seat,mode,code,players){
   return {...state,bag:[],bagCount:state.bag.length,hands:state.hands.map((hand,index)=>index===seat?hand:hand.map(()=>null)),mode,code,seat,players,abandonRequest:state.abandonRequest??null};
 }
 
+function recordRackClear(state,seat,game){
+  state.rackClearStreak??=[0,0];
+  state.rackClearedThisTurn??=[false,false];
+  state.rackClearStreak[seat]=(state.rackClearStreak[seat]||0)+1;
+  state.rackClearedThisTurn[seat]=true;
+  state.rackClearEventId=(state.rackClearEventId||0)+1;
+  state.lastRackClear={id:state.rackClearEventId,seat,streak:state.rackClearStreak[seat],mode:game.mode,turn:state.turnNumber||0,gameOver:state.gameOver,gameCode:game.code};
+}
+
 export function registerSocialApi(app,{pool,auth,notifyGameCreated}){
+  const friendshipInsert=`INSERT INTO friendships(user_id,friend_id,requested_by,status)
+    VALUES($1,$2,$1,'pending')
+    ON CONFLICT(user_id,friend_id) DO NOTHING`;
   app.get('/api/me',auth,async(req,res)=>{
     const result=await pool.query('SELECT id,username,email FROM users WHERE id=$1',[req.user.id]);
     res.json(result.rows[0]||null);
@@ -62,10 +78,25 @@ export function registerSocialApi(app,{pool,auth,notifyGameCreated}){
     if(!/^[a-z0-9_]{3,20}$/.test(username))return res.status(400).json({error:'pseudo_invalide'});
     const target=await pool.query('SELECT id FROM users WHERE lower(username)=$1 AND verified=true',[username]);
     if(!target.rowCount||target.rows[0].id===req.user.id)return res.status(404).json({error:'joueur_introuvable'});
-    const existing=await pool.query('SELECT status FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1)',[req.user.id,target.rows[0].id]);
-    if(existing.rowCount)return res.status(409).json({error:existing.rows[0].status==='accepted'?'deja_amis':'demande_existante'});
-    await pool.query('INSERT INTO friendships(user_id,friend_id,requested_by,status) VALUES($1,$2,$1,\'pending\')',[req.user.id,target.rows[0].id]);
-    res.status(201).json({ok:true});
+    const targetId=target.rows[0].id;
+    const first=req.user.id<targetId?req.user.id:targetId;
+    const second=req.user.id<targetId?targetId:req.user.id;
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${first}:${second}`]);
+      const existing=await client.query('SELECT status FROM friendships WHERE (user_id=$1 AND friend_id=$2) OR (user_id=$2 AND friend_id=$1) FOR UPDATE',[req.user.id,targetId]);
+      if(existing.rowCount){
+        await client.query('ROLLBACK');
+        return res.status(409).json({error:existing.rows[0].status==='accepted'?'deja_amis':'demande_existante'});
+      }
+      await client.query(friendshipInsert,[req.user.id,targetId]);
+      await client.query('COMMIT');
+      res.status(201).json({ok:true});
+    }catch(error){
+      await client.query('ROLLBACK').catch(()=>{});
+      throw error;
+    }finally{client.release()}
   });
 
   app.post('/api/friends/requests/:userId/accept',auth,async(req,res)=>{
@@ -133,30 +164,28 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
   const socketLimiters=new Map();
   io.use((socket,next)=>{
     const sessionId=cookieValue(socket.handshake.headers.cookie,'mathable_session');
-    const cached=sessionId&&sessions.get(sessionId);
+    if(!sessionId||!resolveSession)return next(new Error('authentification_requise'));
     const authenticate=user=>{
       if(!user)return next(new Error('authentification_requise'));
-      const now=Date.now(),userId=user.id;
-      for(const [id,limiter] of socketLimiters)if(limiter.expiresAt<=now){clearTimeout(limiter.timer);socketLimiters.delete(id)}
-      if(!socketLimiters.has(userId)&&socketLimiters.size>=10000)return next(new Error('trop_de_connexions'));
-      socket.data.userId=userId;
+      const userId=user.id;
       let limiter=socketLimiters.get(userId);
-      if(limiter&&limiter.expiresAt<=now){clearTimeout(limiter.timer);socketLimiters.delete(userId);limiter=null}
       if(!limiter){
-        limiter={active:0,expiresAt:now+15*60*1000};
-        limiter.timer=setTimeout(()=>{
-          if(socketLimiters.get(userId)===limiter)socketLimiters.delete(userId);
-        },15*60*1000);
-        limiter.timer.unref();
+        if(socketLimiters.size>=10000)return next(new Error('trop_de_connexions'));
+        limiter={active:0};
         socketLimiters.set(userId,limiter);
       }
-      if(limiter.active>=3)return next(new Error('trop_de_connexions'));
+      if(limiter.active>=3){if(!limiter.active)socketLimiters.delete(userId);return next(new Error('trop_de_connexions'))}
       limiter.active++;
+      socket.data.userId=userId;
+      socket.data.sessionId=sessionId;
+      socket.data.socketLimiter=limiter;
       next();
     };
-    if(cached&&(!cached.expiresAt||cached.expiresAt>Date.now()))return authenticate(cached);
-    if(!sessionId||!resolveSession)return next(new Error('authentification_requise'));
-    resolveSession(sessionId).then(authenticate).catch(next);
+    try{
+      const result=resolveSession(sessionId,{refresh:true});
+      if(result&&typeof result.then==='function')result.then(authenticate).catch(next);
+      else authenticate(result);
+    }catch(error){next(error)}
   });
 
   async function sendState(gameId){
@@ -175,6 +204,8 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
   }
 
   io.on('connection',socket=>{
+    socket.join(`user:${socket.data.userId}`);
+    socket.join(`session:${crypto.createHash('sha256').update(socket.data.sessionId).digest('hex')}`);
     const register=socket.on.bind(socket);
     let eventWindow={startedAt:Date.now(),count:0};
     socket.on=(event,handler)=>register(event,(...args)=>{
@@ -184,17 +215,25 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
         if(eventWindow.count>=60){socket.emit('game:error',{error:'trop_de_requetes'});return}
         eventWindow.count++;
       }
-      return Promise.resolve().then(()=>handler(...args)).catch(error=>{
+      return Promise.resolve().then(async()=>{
+        const user=await resolveSession(socket.data.sessionId,{refresh:true});
+        if(!user||user.id!==socket.data.userId){
+          socket.emit('game:error',{error:'authentification_requise'});
+          socket.disconnect(true);
+          return;
+        }
+        return handler(...args);
+      }).catch(error=>{
         console.error(`Erreur Socket.IO (${event}):`,error.message);
         if(event.startsWith('game:'))socket.emit('game:error',{error:'requete_impossible'});
       });
     });
     socket.data.gameSeats={};
     socket.once('disconnect',()=>{
-      const limiter=socketLimiters.get(socket.data.userId);
+      const limiter=socket.data.socketLimiter;
       if(limiter){
         limiter.active=Math.max(0,limiter.active-1);
-        if(!limiter.active){clearTimeout(limiter.timer);socketLimiters.delete(socket.data.userId)}
+        if(!limiter.active&&socketLimiters.get(socket.data.userId)===limiter)socketLimiters.delete(socket.data.userId);
       }
     });
 
@@ -267,15 +306,28 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
       if(game.mode==='turn'&&move.emptiedHand){
         state.rackBonusEarned??=[false,false];
         if(!state.rackBonusEarned[seat]){state.scores[seat]+=50;state.rackBonusEarned[seat]=true;}
+        if(!state.rackClearedThisTurn?.[seat])recordRackClear(state,seat,game);
+      }else if(game.mode==='simultaneous'&&move.emptiedHand){
+        state.rackBonusEarned??=[false,false];
+        if(!state.rackBonusEarned[seat]){state.scores[seat]+=50;state.rackBonusEarned[seat]=true;}
+        state.rackClearStreak??=[0,0];
+        state.rackClearStreak[seat]=(state.rackClearStreak[seat]||0)+1;
+        state.rackClearEventId=(state.rackClearEventId||0)+1;
+        state.lastRackClear={id:state.rackClearEventId,seat,streak:state.rackClearStreak[seat],mode:game.mode,turn:state.turnNumber||0,gameOver:false,gameCode:game.code};
       }
       state.passed=[false,false];
       if(game.mode==='simultaneous'){
+        state.rackBonusEarned??=[false,false];
+        if(!move.emptiedHand&&state.hands[seat].length>0)state.rackBonusEarned[seat]=false;
         state.previousTurnMoves=[playedMove];
         state.turnMoves=[];
         state.turnNumber=(state.turnNumber??0)+1;
         while(state.hands[seat].length<7&&state.bag.length)state.hands[seat].push(state.bag.pop());
       }
+      if(game.mode==='turn'&&state.rackClearedThisTurn?.[seat])state.lastRackClear={...state.lastRackClear,gameOver:!state.bag.length&&!state.hands[seat].length};
       if(!state.bag.length&&!state.hands[seat].length)finishGame(state);
+      if(game.mode==='turn'&&state.rackClearedThisTurn?.[seat]&&state.lastRackClear)state.lastRackClear={...state.lastRackClear,gameOver:state.gameOver};
+      if(game.mode==='turn'&&state.rackClearedThisTurn?.[seat]&&state.gameOver)state.rackClearStreak[seat]=0;
     }));
 
     socket.on('game:end-turn',payload=>updateGame(payload,async({game,state,seat})=>{
@@ -284,6 +336,11 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
       state.turnMoves=[];
       state.turnNumber=(state.turnNumber??0)+1;
       while(state.hands[seat].length<7&&state.bag.length)state.hands[seat].push(state.bag.pop());
+      state.rackClearStreak??=[0,0];
+      state.rackClearedThisTurn??=[false,false];
+      if(!state.rackClearedThisTurn[seat])state.rackClearStreak[seat]=0;
+      state.rackClearedThisTurn[seat]=false;
+      if(state.lastRackClear?.seat===seat)state.lastRackClear=null;
       state.active=1-seat;
       state.passed=[false,false];
       state.rackBonusEarned=[false,false];
@@ -299,6 +356,11 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
         state.turnMoves=[];
         state.turnNumber=(state.turnNumber??0)+1;
         while(state.hands[seat].length<7&&state.bag.length)state.hands[seat].push(state.bag.pop());
+        state.rackClearStreak??=[0,0];
+        state.rackClearedThisTurn??=[false,false];
+        if(!state.rackClearedThisTurn[seat])state.rackClearStreak[seat]=0;
+        state.rackClearedThisTurn[seat]=false;
+        if(state.lastRackClear?.seat===seat)state.lastRackClear=null;
         state.active=1-seat;
         state.rackBonusEarned=[false,false];
       }else{
@@ -323,6 +385,11 @@ export function registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent
       state.turnNumber=(state.turnNumber??0)+1;
       if(game.mode==='turn'){
         while(state.hands[seat].length<7&&state.bag.length)state.hands[seat].push(state.bag.pop());
+        state.rackClearStreak??=[0,0];
+        state.rackClearedThisTurn??=[false,false];
+        if(!state.rackClearedThisTurn[seat])state.rackClearStreak[seat]=0;
+        state.rackClearedThisTurn[seat]=false;
+        if(state.lastRackClear?.seat===seat)state.lastRackClear=null;
         state.active=1-seat;
         state.passed=[false,false];
         state.rackBonusEarned=[false,false];

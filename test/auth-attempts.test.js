@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAuthAttemptStore} from '../server/src/auth-attempts.js';
+import {createAuthAttemptStore,createPostgresRateLimitStore} from '../server/src/auth-attempts.js';
 
 function attemptStorePool(){
   const rows=new Map();
@@ -56,6 +56,21 @@ test('une tentative réussie peut remettre son compteur à zéro',async()=>{
   await store.reset('login','player@example.com');
   assert.equal(await store.increment('login','player@example.com'),1);
   assert.equal(pool.rows.size,1);
+});
+
+test('le limiteur IP utilise un compteur PostgreSQL atomique et une clé hachée par namespace',async()=>{
+  const queries=[];
+  const pool={async query(sql,params){queries.push({sql,params});return {rows:[{hits:2,reset_at:new Date()}],rowCount:1}}};
+  const store=createPostgresRateLimitStore(pool,{windowMs:60000,namespace:'login'});
+  const result=await store.increment('192.0.2.1');
+  assert.equal(result.totalHits,2);
+  assert.equal(store.windowMs,60000);
+  assert.match(queries[0].sql,/ON CONFLICT\(rate_key\) DO UPDATE/);
+  assert.doesNotMatch(JSON.stringify(queries),/192\.0\.2\.1/);
+  await store.decrement('192.0.2.1');
+  await store.resetKey('192.0.2.1');
+  assert.match(queries[1].sql,/GREATEST/);
+  assert.match(queries[2].sql,/DELETE FROM ip_rate_limits/);
 });
 
 test('le nettoyage enlève les compteurs expirés',async()=>{

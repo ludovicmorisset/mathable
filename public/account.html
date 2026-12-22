@@ -66,7 +66,7 @@
         <form id="resetPasswordForm" class="form-stack" hidden>
           <p>Entrez le code reçu et choisissez un nouveau mot de passe.</p>
           <label>Code de réinitialisation<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
-          <label>Nouveau mot de passe<input name="password" type="password" minlength="10" autocomplete="new-password" required><small>10 caractères minimum, avec une majuscule, une minuscule et un chiffre</small></label>
+          <label>Nouveau mot de passe<input id="resetPassword" name="password" type="password" minlength="10" autocomplete="new-password" aria-describedby="resetPasswordRequirements resetPasswordError" required><small id="resetPasswordRequirements">10 caractères minimum, avec une majuscule, une minuscule et un chiffre</small><span id="resetPasswordError" class="password-error" role="alert" aria-live="assertive" hidden></span></label>
           <button class="button primary" type="submit">Réinitialiser le mot de passe</button>
           <button class="button subtle" type="button" data-back-to-login>Retour à la connexion</button>
         </form>

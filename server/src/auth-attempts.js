@@ -22,3 +22,29 @@ export function createAuthAttemptStore(pool,{windowMs=15*60*1000}={}){
     }
   };
 }
+
+export function createPostgresRateLimitStore(pool,{windowMs=15*60*1000,namespace='http'}={}){
+  if(!Number.isSafeInteger(windowMs)||windowMs<=0)throw new RangeError('windowMs doit être un entier positif');
+  return {
+    windowMs,
+    init(){},
+    async increment(identifier){
+      const key=digest(`${namespace}:${identifier}`);
+      const result=await pool.query(`INSERT INTO ip_rate_limits(rate_key,hits,reset_at)
+        VALUES($1,1,now()+($2*interval '1 millisecond'))
+        ON CONFLICT(rate_key) DO UPDATE SET
+          hits=CASE WHEN ip_rate_limits.reset_at<=now() THEN 1 ELSE ip_rate_limits.hits+1 END,
+          reset_at=CASE WHEN ip_rate_limits.reset_at<=now() THEN now()+($2*interval '1 millisecond') ELSE ip_rate_limits.reset_at END
+        RETURNING hits,reset_at`,[key,windowMs]);
+      return {totalHits:result.rows[0].hits,resetTime:new Date(result.rows[0].reset_at)};
+    },
+    async decrement(identifier){
+      const key=digest(`${namespace}:${identifier}`);
+      await pool.query('UPDATE ip_rate_limits SET hits=GREATEST(0,hits-1) WHERE rate_key=$1',[key]);
+    },
+    async resetKey(identifier){
+      const key=digest(`${namespace}:${identifier}`);
+      await pool.query('DELETE FROM ip_rate_limits WHERE rate_key=$1',[key]);
+    }
+  };
+}

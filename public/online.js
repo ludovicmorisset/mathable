@@ -8,6 +8,8 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
   const board=$('onlineBoard');
   let state=null;
   let selected=null;
+  let lastRackClearEventId=0;
+  let boardFocus={row:0,col:0};
   let exchangeMode=false;
   const selectedForExchange=new Set();
   const revealedOpponentMoves=new Set();
@@ -133,6 +135,7 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
     });
   }
   function renderBoard(){
+    const restoreFocus=board.contains(document.activeElement);
     board.replaceChildren();
     const previousOpponentMoveIds=new Set((state.previousTurnMoves||[]).map((move,index)=>({move,id:moveId(move,index)})).filter(({move})=>move.seat!==state.seat).map(({id})=>id));
     const opponentMovesAt=new Map((state.moves||[]).map((move,index)=>({move,id:moveId(move,index)})).filter(({id})=>previousOpponentMoveIds.has(id)).map(({move,id})=>[`${move.r},${move.c}`,id]));
@@ -142,16 +145,18 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
       const waitingForOpponentMove=opponentMoveId!==undefined&&!revealedOpponentMoves.has(opponentMoveId);
       const cell=document.createElement('button');cell.type='button';cell.className=`online-cell ${type==='+'||type==='−'||type==='×'||type==='÷'?'op':type}`;
       if(opponentMoveId!==undefined)cell.classList.add('last-opponent-turn');
-      cell.setAttribute('role','gridcell');cell.setAttribute('aria-label',waitingForOpponentMove?`Ligne ${row+1}, colonne ${col+1}, coup adverse en cours de chargement`:`Ligne ${row+1}, colonne ${col+1}${value===null?'':`, tuile ${value}`}`);
+      cell.setAttribute('role','gridcell');cell.setAttribute('aria-rowindex',String(row+1));cell.setAttribute('aria-colindex',String(col+1));cell.tabIndex=row===boardFocus.row&&col===boardFocus.col?0:-1;cell.setAttribute('aria-label',waitingForOpponentMove?`Ligne ${row+1}, colonne ${col+1}, coup adverse en cours de chargement`:`Ligne ${row+1}, colonne ${col+1}${value===null?type==='x2'?', case multiplicateur double':type==='x3'?', case multiplicateur triple':['+','−','×','÷'].includes(type)?`, opération ${type}`:', case vide':`, tuile ${value}`}`);
       if(value!==null&&!waitingForOpponentMove){
         const tile=document.createElement('span');tile.className='online-tile';tile.textContent=value;
         if(opponentMoveId===activeOpponentMove)tile.classList.add('opponent-arrival');
         cell.append(tile);
+        cell.setAttribute('aria-disabled','true');
       }else{
         if(type==='x2')cell.textContent='2×';else if(type==='x3')cell.textContent='3×';else if(type==='+'||type==='−'||type==='×'||type==='÷')cell.textContent=type;
-        cell.disabled=exchangeMode||waitingForOpponentMove||state.gameOver||selected===null||!activeForMe();
+        const unavailable=exchangeMode||waitingForOpponentMove||state.gameOver||selected===null||!activeForMe();
+        cell.setAttribute('aria-disabled',String(unavailable));
         if(!waitingForOpponentMove)cell.onclick=()=>{
-            if(selected===null)return;
+            if(unavailable||selected===null)return;
             const value=state.hands[state.seat][selected];
             if(!placementAt(row,col,value)){status('Placement invalide.',true);return;}
             socket.emit('game:place',{code:state.code,r:row,c:col,v:value});
@@ -159,8 +164,21 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
           };
       }
       if(value!==null&&starters.some(cell=>cell[0]===row&&cell[1]===col))cell.classList.add('center');
+      cell.onfocus=()=>{boardFocus={row,col}};
+      cell.onkeydown=event=>{
+        let next={row,col};
+        if(event.key==='ArrowUp')next.row=Math.max(0,row-1);
+        else if(event.key==='ArrowDown')next.row=Math.min(13,row+1);
+        else if(event.key==='ArrowLeft')next.col=Math.max(0,col-1);
+        else if(event.key==='ArrowRight')next.col=Math.min(13,col+1);
+        else return;
+        event.preventDefault();boardFocus=next;
+        const target=board.querySelector(`[aria-rowindex="${next.row+1}"][aria-colindex="${next.col+1}"]`);
+        if(target){board.querySelectorAll('[role="gridcell"]').forEach(item=>item.tabIndex=-1);target.tabIndex=0;target.focus();}
+      };
       board.append(cell);
     }
+    if(restoreFocus)board.querySelector(`[aria-rowindex="${boardFocus.row+1}"][aria-colindex="${boardFocus.col+1}"]`)?.focus();
   }
 
   $('turnButton').onclick=()=>socket.emit(state.mode==='turn'?'game:end-turn':'game:pass',{code});
@@ -177,6 +195,11 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
   socket.on('connect',()=>socket.emit('game:join',{code}));
   socket.on('game:state',next=>{
     const previousOwnRequest=pendingOwnAbandonId;
+    const rackClear=next.lastRackClear;
+    if(rackClear&&rackClear.id>lastRackClearEventId){
+      if(state)window.MathableFireworks?.trigger(rackClear.streak,next.players[rackClear.seat]);
+      lastRackClearEventId=rackClear.id;
+    }
     state=next;selected=null;exchangeMode=false;selectedForExchange.clear();render();
     const request=next.abandonRequest;
     if(request?.seat===next.seat){

@@ -9,6 +9,7 @@ class MockSocket{
   once(event,handler){this.handlers[event]=handler;}
   emit(event,payload){this.messages.push({event,payload});}
   join(room){this.rooms.add(room);}
+  disconnect(){this.disconnected=true;this.handlers.disconnect?.();}
   async send(event,payload){return this.handlers[event](payload);}
   last(event){return this.messages.filter(message=>message.event===event).at(-1)?.payload;}
 }
@@ -26,6 +27,7 @@ function fixture(mode='turn',notifyTurn,notifyGameEvent){
   const players=[{id:'player-a',user_id:'player-a',seat:0,username:'alice'},{id:'player-b',user_id:'player-b',seat:1,username:'bob'}];
   const game={id:'game-id',code:'ABC123',mode,state:gameState};
   const sessions=new Map([...players.map(player=>[player.id,{id:player.id}]),['intruder',{id:'intruder'}]]);
+  const revoked=new Set();
   const io=new MockIo();
   const pool={
     async query(sql,params){
@@ -54,35 +56,50 @@ function fixture(mode='turn',notifyTurn,notifyGameEvent){
       };
     }
   };
-  registerGameSockets(io,{pool,sessions,notifyTurn,notifyGameEvent});
+  const resolveSession=async id=>revoked.has(id)?null:sessions.get(id)||null;
+  registerGameSockets(io,{pool,sessions,resolveSession,notifyTurn,notifyGameEvent});
   function connect(userId){
     const socket=new MockSocket(userId);
     io.sockets.push(socket);
-    io.middleware(socket,error=>{if(error)throw error;});
-    io.connection(socket);
-    return socket;
+    let error;
+    io.middleware(socket,value=>{error=value;});
+    return Promise.resolve().then(()=>new Promise(resolve=>setImmediate(resolve))).then(()=>{
+      if(error)throw error;
+      io.connection(socket);
+      return socket;
+    });
   }
-  return {game,connect};
+  return {game,connect,revoke:id=>revoked.add(id)};
 }
 
-test('les connexions Socket.IO par compte sont plafonnées',()=>{
+test('les connexions Socket.IO par compte sont plafonnées',async()=>{
   const {connect}=fixture();
-  connect('player-a');
-  connect('player-a');
-  connect('player-a');
-  assert.throws(()=>connect('player-a'),/trop_de_connexions/);
+  await connect('player-a');
+  await connect('player-a');
+  await connect('player-a');
+  await assert.rejects(connect('player-a'),/trop_de_connexions/);
+});
+
+test('un socket révoqué est refusé à la prochaine action',async()=>{
+  const {connect,revoke}=fixture();
+  const alice=await connect('player-a');
+  revoke('player-a');
+  await alice.send('game:join',{code:'ABC123'});
+  assert.equal(alice.last('game:error').error,'authentification_requise');
+  assert.equal(alice.disconnected,true);
+  assert.equal([...alice.rooms].some(room=>room==='game-id'),false);
 });
 
 test('une partie privée révèle seulement le chevalet du joueur connecté',async()=>{
   const {connect}=fixture();
-  const alice=connect('player-a');
-  const bob=connect('player-b');
-  const intruder=connect('intruder');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
+  const intruder=await connect('intruder');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await intruder.send('game:join',{code:'ABC123'});
   assert.equal(intruder.last('game:error').error,'partie_introuvable');
-  assert.equal(intruder.rooms.size,0);
+  assert.equal([...intruder.rooms].some(room=>room==='game-id'),false);
   assert.deepEqual(alice.last('game:state').hands[0],[3,5]);
   assert.deepEqual(alice.last('game:state').hands[1],[null,null]);
   assert.deepEqual(bob.last('game:state').hands[0],[null,null]);
@@ -91,8 +108,8 @@ test('une partie privée révèle seulement le chevalet du joueur connecté',asy
 
 test('le serveur refuse un coup hors tour et accepte le coup du joueur actif',async()=>{
   const {game,connect}=fixture();
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await bob.send('game:place',{code:'ABC123',r:6,c:8,v:6});
@@ -106,7 +123,7 @@ test('le serveur refuse un coup hors tour et accepte le coup du joueur actif',as
 
 test('un coup est persisté avec son auteur pour le rejouer au chargement',async()=>{
   const {game,connect}=fixture();
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   await alice.send('game:join',{code:'ABC123'});
   await alice.send('game:place',{code:'ABC123',r:6,c:8,v:3});
   assert.deepEqual(game.state.moves,[{id:0,turn:0,seat:0,r:6,c:8,v:3,points:3}]);
@@ -116,16 +133,38 @@ test('un coup est persisté avec son auteur pour le rejouer au chargement',async
 test('vider son chevalet rapporte 50 points en mode tour par tour',async()=>{
   const {game,connect}=fixture();
   game.state.hands[0]=[3];
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   await alice.send('game:join',{code:'ABC123'});
   await alice.send('game:place',{code:'ABC123',r:6,c:8,v:3});
   assert.equal(game.state.scores[0],53);
   assert.equal(game.state.rackBonusEarned[0],true);
+  assert.deepEqual(game.state.rackClearStreak,[1,0]);
+  assert.equal(game.state.lastRackClear.streak,1);
+  assert.equal(game.state.lastRackClear.seat,0);
+});
+
+test('vider son chevalet deux tours de suite augmente la série puis une partie vide la réinitialise',async()=>{
+  const {game,connect}=fixture();
+  game.state.hands[0]=[3];
+  const alice=await connect('player-a');
+  await alice.send('game:join',{code:'ABC123'});
+  await alice.send('game:place',{code:'ABC123',r:6,c:8,v:3});
+  await alice.send('game:end-turn',{code:'ABC123'});
+  game.state.hands[0]=[7];
+  game.state.active=0;
+  await alice.send('game:place',{code:'ABC123',r:7,c:8,v:7});
+  assert.equal(game.state.lastRackClear.streak,2);
+  await alice.send('game:end-turn',{code:'ABC123'});
+  assert.deepEqual(game.state.rackClearStreak,[2,0]);
+  const bob=await connect('player-b');
+  await bob.send('game:end-turn',{code:'ABC123'});
+  await alice.send('game:end-turn',{code:'ABC123'});
+  assert.deepEqual(game.state.rackClearStreak,[0,0]);
 });
 
 test('un joueur peut passer son tour en mode tour par tour',async()=>{
   const {game,connect}=fixture();
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   await alice.send('game:join',{code:'ABC123'});
   await alice.send('game:pass',{code:'ABC123'});
   assert.equal(game.state.active,1);
@@ -137,8 +176,8 @@ test('une demande d’abandon attend la réponse de l’adversaire et envoie un 
   const notifications=[];
   const {game,connect}=fixture('turn',undefined,notification=>notifications.push(notification));
   game.state.scores=[24,31];
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await alice.send('game:abandon',{code:'ABC123'});
@@ -155,8 +194,8 @@ test('une demande d’abandon attend la réponse de l’adversaire et envoie un 
 test('l’adversaire peut refuser une demande d’abandon et le demandeur en est informé',async()=>{
   const notifications=[];
   const {game,connect}=fixture('turn',undefined,notification=>notifications.push(notification));
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await alice.send('game:abandon',{code:'ABC123'});
@@ -172,8 +211,8 @@ test('accepter un abandon termine la partie et déduit les tuiles restantes',asy
   const notifications=[];
   const {game,connect}=fixture('turn',undefined,notification=>notifications.push(notification));
   game.state.scores=[24,31];
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await alice.send('game:abandon',{code:'ABC123'});
@@ -192,7 +231,7 @@ test('la fin par chevalet vide déduit les tuiles restantes de l’adversaire',a
   game.state.bag=[];
   game.state.hands[0]=[3];
   game.state.hands[1]=[6,8];
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   await alice.send('game:join',{code:'ABC123'});
   await alice.send('game:place',{code:'ABC123',r:6,c:8,v:3});
   assert.equal(game.state.gameOver,true);
@@ -204,14 +243,43 @@ test('la fin après deux passes déduit les tuiles restantes',async()=>{
   game.state.bag=[];
   game.state.active=0;
   game.state.hands=[[3,5],[6,8]];
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await alice.send('game:pass',{code:'ABC123'});
   await bob.send('game:pass',{code:'ABC123'});
   assert.equal(game.state.gameOver,true);
   assert.deepEqual(game.state.scores,[-8,-14]);
+});
+
+test('les demandes d’amitié verrouillent la paire et évitent les insertions en double',async()=>{
+  const routes={};
+  const statements=[];
+  const app={get(){},delete(){},post(path,...handlers){routes[path]=handlers.at(-1)}};
+  const pool={
+    async query(sql){
+      if(sql.startsWith('SELECT id FROM users'))return {rowCount:1,rows:[{id:'player-b'}]};
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+    async connect(){
+      return {
+        async query(sql){
+          statements.push(sql);
+          if(sql.startsWith('SELECT status FROM friendships'))return {rowCount:0,rows:[]};
+          return {rowCount:1,rows:[]};
+        },
+        release(){}
+      };
+    }
+  };
+  registerSocialApi(app,{pool,auth:()=>{}});
+  const response={statusCode:200,status(code){this.statusCode=code;return this},json(body){this.body=body}};
+  await routes['/api/friends/requests']({body:{username:'bob'},user:{id:'player-a'}},response);
+  assert.equal(response.statusCode,201);
+  assert.equal(statements.some(sql=>sql.includes('pg_advisory_xact_lock')),true);
+  assert.equal(statements.some(sql=>sql.includes('ON CONFLICT(user_id,friend_id) DO NOTHING')),true);
+  assert.equal(statements.at(-1),'COMMIT');
 });
 
 test('la création d’une partie notifie le joueur invité',async()=>{
@@ -244,7 +312,7 @@ test('la création d’une partie notifie le joueur invité',async()=>{
 test('un changement de tour notifie le joueur qui doit jouer',async()=>{
   const notifications=[];
   const {connect}=fixture('turn',notification=>notifications.push(notification));
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   await alice.send('game:join',{code:'ABC123'});
   await alice.send('game:end-turn',{code:'ABC123'});
   assert.deepEqual(notifications,[{gameId:'game-id',userId:'player-b'}]);
@@ -253,7 +321,7 @@ test('un changement de tour notifie le joueur qui doit jouer',async()=>{
 test('un joueur échange plusieurs tuiles et consomme son tour',async()=>{
   const {game,connect}=fixture();
   game.state.hands[0]=[3,5,1,2,4,6,7];
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   const before=[...game.state.bag,...game.state.hands.flat()].sort((a,b)=>a-b);
   const bagCount=game.state.bag.length;
   await alice.send('game:join',{code:'ABC123'});
@@ -269,7 +337,7 @@ test('un joueur échange plusieurs tuiles et consomme son tour',async()=>{
 test('un échange est refusé si le sac ne contient pas assez de tuiles',async()=>{
   const {game,connect}=fixture();
   game.state.bag=[];
-  const alice=connect('player-a');
+  const alice=await connect('player-a');
   await alice.send('game:join',{code:'ABC123'});
   await alice.send('game:exchange',{code:'ABC123',values:[3]});
   assert.equal(alice.last('game:error').error,'echange_invalide');
@@ -279,8 +347,8 @@ test('un échange est refusé si le sac ne contient pas assez de tuiles',async()
 
 test('le serveur conserve les coups du dernier tour terminé seulement',async()=>{
   const {game,connect}=fixture();
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   game.state.hands[1]=[3,8];
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
@@ -296,8 +364,8 @@ test('le serveur conserve les coups du dernier tour terminé seulement',async()=
 test('les deux sièges peuvent jouer sans attendre en mode simultané',async()=>{
   const {game,connect}=fixture('simultaneous');
   game.state.hands=[[7,5],[3,6]];
-  const alice=connect('player-a');
-  const bob=connect('player-b');
+  const alice=await connect('player-a');
+  const bob=await connect('player-b');
   await alice.send('game:join',{code:'ABC123'});
   await bob.send('game:join',{code:'ABC123'});
   await bob.send('game:place',{code:'ABC123',r:6,c:8,v:3});

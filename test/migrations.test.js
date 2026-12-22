@@ -20,9 +20,9 @@ function migrationPool(){
 test('les migrations sont enregistrées et ignorées au redémarrage',async()=>{
   const {pool,applied,statements}=migrationPool();
   await runMigrations(pool);
-  assert.deepEqual([...applied].sort(),['001_init.sql','002_query_indexes.sql','003_shared_auth_attempts.sql']);
+  assert.deepEqual([...applied].sort(),['001_init.sql','002_query_indexes.sql','003_shared_auth_attempts.sql','004_shared_ip_rate_limits.sql']);
   const statementCount=statements.length;
   await runMigrations(pool);
-  assert.equal(statements.length,statementCount+12);
+  assert.equal(statements.length,statementCount+15);
   assert.equal(statements.some(sql=>sql.includes('CREATE INDEX IF NOT EXISTS game_players_user_id_idx')),true);
 });
