@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'node:http';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import {Server} from 'socket.io';
@@ -13,8 +15,10 @@ import {registerSocialApi,registerGameSockets} from './social.js';
 import {sendBrandedEmail,sendCodeEmail} from './email.js';
 import {runMigrations} from './migrations.js';
 import {createAuthAttemptStore,createPostgresRateLimitStore} from './auth-attempts.js';
+import {registerPageRoutes} from './pages.js';
 
 const {Pool}=pg;
+const publicDirectory=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../public');
 const app=express();
 const trustProxy=parseTrustProxy(process.env.TRUST_PROXY);
 if(trustProxy)app.set('trust proxy',trustProxy);
@@ -45,7 +49,6 @@ app.use(helmet({contentSecurityPolicy:{
 const ipRateLimitStore=createPostgresRateLimitStore(pool,{namespace:'global'});
 app.use(rateLimit({windowMs:15*60*1000,max:300,standardHeaders:true,legacyHeaders:false,store:ipRateLimitStore,passOnStoreError:false}));
 app.use(express.json({limit:'100kb'}));
-app.use(express.static('public'));
 
 const ipLimit=(namespace,max)=>rateLimit({windowMs:15*60*1000,max,standardHeaders:true,legacyHeaders:false,passOnStoreError:false,store:createPostgresRateLimitStore(pool,{namespace})});
 const authenticationLimit=ipLimit('authentication',10);
@@ -73,6 +76,9 @@ const cacheSessionTimer=setInterval(()=>{
 },5*60*1000);
 cacheSessionTimer.unref();
 const asyncHandler=handler=>(req,res,next)=>Promise.resolve(handler(req,res,next)).catch(next);
+
+app.use(express.static(publicDirectory));
+registerPageRoutes(app,publicDirectory);
 
 for(const method of ['get','post','put','patch','delete']){
   const register=app[method].bind(app);

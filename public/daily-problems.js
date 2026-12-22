@@ -2,6 +2,7 @@ import {BOARD_SIZE,makeBag,newState,starters,validatePlacement} from './game-rul
 
 const PREFILL_TILES=18;
 const RACK_SIZE=7;
+const BOARD_PADDING=4;
 const MAX_ATTEMPTS=128;
 
 function seededRandom(seed){
@@ -40,7 +41,7 @@ function buildAttempt(date,attempt){
   const board=state.board.map(row=>[...row]);
   const prefill=[];
   for(let index=0;index<PREFILL_TILES;index++){
-    const moves=findMoves(board,bag);
+    const moves=findMoves(board,bag).filter(move=>move.row>=BOARD_PADDING&&move.row<BOARD_SIZE-BOARD_PADDING&&move.col>=BOARD_PADDING&&move.col<BOARD_SIZE-BOARD_PADDING);
     if(!moves.length)return null;
     const move=moves[Math.floor(random()*moves.length)];
     board[move.row][move.col]=move.value;

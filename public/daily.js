@@ -5,7 +5,8 @@ const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 const requestedDate=params.get('date');
 const today=new Date().toISOString().slice(0,10);
-const date=requestedDate&&/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)?requestedDate:today;
+const parsedRequestedDate=requestedDate&&/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)?new Date(`${requestedDate}T00:00:00Z`):null;
+const date=parsedRequestedDate&&!Number.isNaN(parsedRequestedDate.getTime())&&parsedRequestedDate.toISOString().slice(0,10)===requestedDate?requestedDate:today;
 const problem=createDailyProblem(date);
 const originalBoard=problem.board.map(row=>[...row]);
 const initialRack=[...problem.rack];
@@ -46,10 +47,10 @@ function renderBoard(){
     cell.setAttribute('role','gridcell');cell.setAttribute('aria-rowindex',String(row+1));cell.setAttribute('aria-colindex',String(col+1));cell.tabIndex=row===focusCell.row&&col===focusCell.col?0:-1;
     const specialLabel=cellType==='x2'?'case multiplicateur double':cellType==='x3'?'case multiplicateur triple':['+','−','×','÷'].includes(cellType)?`opération ${cellType}`:'case vide';
     cell.setAttribute('aria-label',`Ligne ${row+1}, colonne ${col+1}${value===null?`, ${specialLabel}`:`, tuile ${value}`}`);
-    if(value!==null){cell.classList.add('filled');cell.disabled=true;const tile=document.createElement('span');tile.className='daily-tile';tile.textContent=value;cell.append(tile)}
+    if(value!==null){cell.classList.add('filled');cell.setAttribute('aria-disabled','true');const tile=document.createElement('span');tile.className='daily-tile';tile.textContent=value;cell.append(tile)}
     else{
       if(cellType==='x2')cell.textContent='2×';else if(cellType==='x3')cell.textContent='3×';else if(['+','−','×','÷'].includes(cellType))cell.textContent=cellType;
-      cell.setAttribute('aria-disabled',String(selected===null||solved));cell.disabled=selected===null||solved;
+      cell.setAttribute('aria-disabled',String(selected===null||solved));
       cell.onclick=()=>place(row,col);
     }
     cell.onfocus=()=>{focusCell={row,col}};

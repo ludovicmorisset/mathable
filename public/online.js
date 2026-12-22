@@ -4,7 +4,8 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
 
 (()=>{
   const $=id=>document.getElementById(id);
-  const code=new URLSearchParams(location.search).get('code')?.toUpperCase();
+  const routeCode=location.pathname.match(/^\/partie\/([A-Za-z0-9]+)\/?$/)?.[1];
+  const code=(new URLSearchParams(location.search).get('code')||routeCode)?.toUpperCase();
   const board=$('onlineBoard');
   let state=null;
   let selected=null;
@@ -222,5 +223,5 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
   socket.on('connect_error',()=>status('Connexion refusée. Connectez-vous avec le compte invité.',true));
 
   if(!code){status('Code de partie manquant.',true);return;}
-  fetch('/api/me').then(response=>{if(!response.ok)throw new Error('auth');return response.json();}).then(()=>socket.connect()).catch(()=>{location.href='/account.html';});
+  fetch('/api/me').then(response=>{if(!response.ok)throw new Error('auth');return response.json();}).then(()=>socket.connect()).catch(()=>{location.href='/duel';});
 })();

@@ -125,7 +125,7 @@ async function loadSocial(){
     const stateLabel=game.game_over?'Partie terminée':game.mode==='simultaneous'?'Coups simultanés':game.my_turn?'À vous de jouer':`Au tour de ${game.active_player||'votre adversaire'}`;
     details.append(element('small',game.my_turn?'game-state my-turn':'game-state',stateLabel));
     row.append(details);
-    const open=element('a',game.my_turn?'button primary row-action':'button subtle row-action',game.my_turn?'Jouer':'Ouvrir');open.href=`/online.html?code=${encodeURIComponent(game.code)}`;
+    const open=element('a',game.my_turn?'button primary row-action':'button subtle row-action',game.my_turn?'Jouer':'Ouvrir');open.href=`/partie/${encodeURIComponent(game.code)}`;
     row.append(open);gamesList.append(row);
   }
   if(!activeGames.length)gamesList.append(element('p','empty','Aucune partie en cours. Lancez une partie avec un ami ou rejoignez une invitation.'));
@@ -149,7 +149,7 @@ async function loadSocial(){
       const score=element('strong','history-score',`${game.my_score??0} — ${game.opponent_score??0}`);
       score.setAttribute('aria-label',`Votre score ${game.my_score??0}, score adverse ${game.opponent_score??0}`);
       row.append(score);
-      const open=element('a','button subtle row-action','Voir');open.href=`/online.html?code=${encodeURIComponent(game.code)}`;row.append(open);
+      const open=element('a','button subtle row-action','Voir');open.href=`/partie/${encodeURIComponent(game.code)}`;row.append(open);
       historyList.append(row);
     }
     if(!matches.length)historyList.append(element('p','empty',query?'Aucune partie ne correspond à cette recherche.':'Les parties terminées apparaîtront ici.'));
@@ -232,12 +232,12 @@ byId('friendForm').onsubmit=async event=>{
 };
 byId('createGameForm').onsubmit=async event=>{
   event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));
-  try{const game=await api('/api/games',{method:'POST',body:JSON.stringify(values)});location.href=`/online.html?code=${encodeURIComponent(game.code)}`;}
+  try{const game=await api('/api/games',{method:'POST',body:JSON.stringify(values)});location.href=`/partie/${encodeURIComponent(game.code)}`;}
   catch(error){message(errorText(error));}
 };
 byId('joinGameForm').onsubmit=async event=>{
   event.preventDefault();const code=new FormData(event.currentTarget).get('code');
-  try{const game=await api('/api/games/join',{method:'POST',body:JSON.stringify({code})});location.href=`/online.html?code=${encodeURIComponent(game.code)}`;}
+  try{const game=await api('/api/games/join',{method:'POST',body:JSON.stringify({code})});location.href=`/partie/${encodeURIComponent(game.code)}`;}
   catch(error){message(errorText(error));}
 };
 
