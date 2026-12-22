@@ -119,7 +119,7 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
   function renderHand(){
     const hand=$('onlineHand');hand.replaceChildren();
     state.hands[state.seat].forEach((value,index)=>{
-      const tile=document.createElement('button');tile.type='button';tile.textContent=value;
+      const tile=document.createElement('button');tile.type='button';tile.className='hand-tile';tile.textContent=value;
       tile.classList.toggle('selected',!exchangeMode&&selected===index);
       tile.classList.toggle('exchange-selected',exchangeMode&&selectedForExchange.has(index));
       tile.disabled=state.gameOver||!activeForMe();
@@ -144,11 +144,11 @@ import {special,starters,requiredOperations,validEquations as calculateEquations
       const type=squareType(row,col),value=state.board[row][col];
       const opponentMoveId=opponentMovesAt.get(`${row},${col}`);
       const waitingForOpponentMove=opponentMoveId!==undefined&&!revealedOpponentMoves.has(opponentMoveId);
-      const cell=document.createElement('button');cell.type='button';cell.className=`online-cell ${type==='+'||type==='−'||type==='×'||type==='÷'?'op':type}`;
+      const cell=document.createElement('button');cell.type='button';cell.className=`online-cell cell ${type==='+'||type==='−'||type==='×'||type==='÷'?'op':type}`;
       if(opponentMoveId!==undefined)cell.classList.add('last-opponent-turn');
       cell.setAttribute('role','gridcell');cell.setAttribute('aria-rowindex',String(row+1));cell.setAttribute('aria-colindex',String(col+1));cell.tabIndex=row===boardFocus.row&&col===boardFocus.col?0:-1;cell.setAttribute('aria-label',waitingForOpponentMove?`Ligne ${row+1}, colonne ${col+1}, coup adverse en cours de chargement`:`Ligne ${row+1}, colonne ${col+1}${value===null?type==='x2'?', case multiplicateur double':type==='x3'?', case multiplicateur triple':['+','−','×','÷'].includes(type)?`, opération ${type}`:', case vide':`, tuile ${value}`}`);
       if(value!==null&&!waitingForOpponentMove){
-        const tile=document.createElement('span');tile.className='online-tile';tile.textContent=value;
+        const tile=document.createElement('span');tile.className='online-tile tile';tile.textContent=value;
         if(opponentMoveId===activeOpponentMove)tile.classList.add('opponent-arrival');
         cell.append(tile);
         cell.setAttribute('aria-disabled','true');

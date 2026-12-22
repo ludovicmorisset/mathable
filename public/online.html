@@ -13,6 +13,7 @@
   <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Mathable · Duel en ligne"><meta name="twitter:description" content="Défiez un ami à Mathable."><meta name="twitter:image" content="https://mathable.tessirom.fr/share/mathable-og.png">
   <link rel="stylesheet" href="/social.css">
   <link rel="stylesheet" href="/online-game.css">
+  <link rel="stylesheet" href="/board-ui.css">
   <link rel="stylesheet" href="/site-header.css">
   <link rel="stylesheet" href="/site-wallpaper.css">
   <script src="/fireworks.js" defer></script>
@@ -36,7 +37,7 @@
       <section class="online-board-panel"><div class="online-board-title"><h2>Plateau · 14 × 14</h2><span id="bagLabel" class="eyebrow">Sac · —</span></div><div id="onlineBoard" class="online-board" role="grid" aria-label="Plateau de Mathable" aria-rowcount="14" aria-colcount="14" aria-describedby="onlineBoardHelp" tabindex="0"></div><p id="onlineBoardHelp" class="online-help">Utilisez les flèches pour parcourir le plateau, puis Entrée ou Espace pour sélectionner une case.</p></section>
       <aside class="online-side">
         <section class="online-panel"><h2>Scores</h2><div class="online-scores"><div id="score0" class="score-box"><span id="name0">Joueur 1</span><strong id="points0">0</strong></div><div id="score1" class="score-box"><span id="name1">Joueur 2</span><strong id="points1">0</strong></div></div></section>
-        <section class="online-panel online-hand-panel"><h2>Votre chevalet <span id="handCount"></span></h2><div id="onlineHand" class="online-hand"></div><div class="online-actions"><button id="turnButton" class="button primary" type="button">Terminer mon tour</button><button id="exchangeButton" class="button subtle" type="button">Échanger des tuiles</button><button id="passButton" class="button subtle" type="button">Passer mon tour</button><button id="abandonButton" class="button subtle" type="button">Abandonner la partie</button><a class="button subtle" href="/duel">Quitter la partie</a></div><p id="gameHelp" class="online-help" role="status" aria-live="polite"></p></section>
+        <section class="online-panel online-hand-panel"><h2>Votre chevalet <span id="handCount"></span></h2><div id="onlineHand" class="online-hand hand"></div><div class="online-actions"><button id="turnButton" class="button primary" type="button">Terminer mon tour</button><button id="exchangeButton" class="button subtle" type="button">Échanger des tuiles</button><button id="passButton" class="button subtle" type="button">Passer mon tour</button><button id="abandonButton" class="button subtle" type="button">Abandonner la partie</button><a class="button subtle" href="/duel">Quitter la partie</a></div><p id="gameHelp" class="online-help" role="status" aria-live="polite"></p></section>
       </aside>
     </div>
   </main>

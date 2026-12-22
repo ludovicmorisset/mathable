@@ -31,7 +31,7 @@ function render(){
 function renderRack(){
   const rackElement=$('dailyRack');rackElement.replaceChildren();
   rack.forEach((value,index)=>{
-    const tile=document.createElement('button');tile.type='button';tile.textContent=value;
+    const tile=document.createElement('button');tile.type='button';tile.className='hand-tile';tile.textContent=value;
     tile.classList.toggle('selected',selected===index);tile.setAttribute('aria-label',`Tuile ${value}${selected===index?', sélectionnée':''}`);
     tile.onclick=()=>{selected=selected===index?null:index;updateStatus(selected===null?'Choisissez une tuile puis une case vide.':`Tuile ${value} sélectionnée. Choisissez une case vide.`);render();if(selected!==null)$('dailyRack').querySelectorAll('button')[selected]?.focus()};
     rackElement.append(tile);
@@ -43,11 +43,11 @@ function renderBoard(){
   boardElement.replaceChildren();
   for(let row=0;row<BOARD_SIZE;row++)for(let col=0;col<BOARD_SIZE;col++){
     const cellType=special(row,col),value=board[row][col];
-    const cell=document.createElement('button');cell.type='button';cell.className=`daily-cell ${cellType==='+'||cellType==='−'||cellType==='×'||cellType==='÷'?'op':cellType}`;
+    const cell=document.createElement('button');cell.type='button';cell.className=`daily-cell cell ${cellType==='+'||cellType==='−'||cellType==='×'||cellType==='÷'?'op':cellType}`;
     cell.setAttribute('role','gridcell');cell.setAttribute('aria-rowindex',String(row+1));cell.setAttribute('aria-colindex',String(col+1));cell.tabIndex=row===focusCell.row&&col===focusCell.col?0:-1;
     const specialLabel=cellType==='x2'?'case multiplicateur double':cellType==='x3'?'case multiplicateur triple':['+','−','×','÷'].includes(cellType)?`opération ${cellType}`:'case vide';
     cell.setAttribute('aria-label',`Ligne ${row+1}, colonne ${col+1}${value===null?`, ${specialLabel}`:`, tuile ${value}`}`);
-    if(value!==null){cell.classList.add('filled');cell.setAttribute('aria-disabled','true');const tile=document.createElement('span');tile.className='daily-tile';tile.textContent=value;cell.append(tile)}
+    if(value!==null){cell.classList.add('filled');cell.setAttribute('aria-disabled','true');const tile=document.createElement('span');tile.className='daily-tile tile';tile.textContent=value;cell.append(tile)}
     else{
       if(cellType==='x2')cell.textContent='2×';else if(cellType==='x3')cell.textContent='3×';else if(['+','−','×','÷'].includes(cellType))cell.textContent=cellType;
       cell.setAttribute('aria-disabled',String(selected===null||solved));

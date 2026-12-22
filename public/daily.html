@@ -12,6 +12,7 @@
   <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Problème du jour · Mathable"><meta name="twitter:description" content="Un nouveau défi Mathable quotidien : jouez toutes les tuiles du chevalet."><meta name="twitter:image" content="https://mathable.tessirom.fr/share/mathable-og.png">
   <link rel="stylesheet" href="/social.css">
   <link rel="stylesheet" href="/daily.css">
+  <link rel="stylesheet" href="/board-ui.css">
   <link rel="stylesheet" href="/site-header.css">
   <script src="/fireworks.js" defer></script>
   <script type="module" src="/daily.js"></script>
@@ -33,18 +34,18 @@
     </section>
     <p id="dailyStatus" class="daily-status" role="status" aria-live="polite">Génération du problème…</p>
     <div class="daily-layout">
-      <section class="daily-board-panel" aria-labelledby="boardTitle">
-        <div class="daily-board-title"><h2 id="boardTitle">Plateau</h2><span id="progressLabel">7 tuiles restantes</span></div>
-        <div id="dailyBoard" class="daily-board" role="grid" aria-label="Plateau du problème quotidien, 14 lignes et 14 colonnes" aria-rowcount="14" aria-colcount="14"></div>
+      <section class="daily-board-panel card board-card" aria-labelledby="boardTitle">
+        <div class="daily-board-title board-head"><h2 id="boardTitle">Le plateau <span style="color:#90a4ae;font-weight:400">· 14 × 14</span></h2><span id="progressLabel" class="turn">7 tuiles restantes</span></div>
+        <div id="dailyBoard" class="daily-board board" role="grid" aria-label="Plateau du problème quotidien, 14 lignes et 14 colonnes" aria-rowcount="14" aria-colcount="14"></div>
       </section>
-      <aside class="daily-side">
-        <section class="daily-panel">
+      <aside class="daily-side side">
+        <section class="daily-panel card panel">
           <h2>Votre chevalet</h2>
-          <div id="dailyRack" class="daily-rack" aria-label="Tuiles à placer"></div>
-          <p class="daily-help">Choisissez une tuile puis une case vide. Les tuiles posées restent sur le plateau et peuvent aider aux équations suivantes.</p>
-          <button id="restartProblem" class="button subtle" type="button">Recommencer le problème</button>
+          <div id="dailyRack" class="daily-rack hand" aria-label="Tuiles à placer"></div>
+          <p class="daily-help helper">Choisissez une tuile puis une case vide. Les tuiles posées restent sur le plateau et peuvent aider aux équations suivantes.</p>
+          <button id="restartProblem" class="button subtle btn outline" type="button">Recommencer le problème</button>
         </section>
-        <section class="daily-panel daily-rules"><h2>Le défi</h2><p>Le plateau initial est construit avec des coups valides. Le chevalet contient une suite de coups légaux : chaque tuile peut être posée, dans un ordre approprié.</p><div class="daily-score"><span>Points marqués</span><strong id="dailyScore">0</strong></div></section>
+        <section class="daily-panel daily-rules card panel"><h2>Le défi</h2><p>Le plateau initial est construit avec des coups valides. Le chevalet contient une suite de coups légaux : chaque tuile peut être posée, dans un ordre approprié.</p><div class="daily-score"><span>Points marqués</span><strong id="dailyScore">0</strong></div></section>
       </aside>
     </div>
     <section id="dailyComplete" class="daily-complete" hidden aria-live="polite"><span class="complete-mark" aria-hidden="true">✓</span><p class="eyebrow">Problème résolu</p><h2>Bravo, toutes les tuiles sont posées !</h2><p id="completeSummary">À demain pour un nouveau problème.</p><a class="button primary" href="/accueil">Retour aux modes de jeu</a></section>
