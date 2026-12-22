@@ -13,17 +13,20 @@
   <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Mathable · Duel en ligne"><meta name="twitter:description" content="Défiez un ami à Mathable."><meta name="twitter:image" content="https://mathable.tessirom.fr/share/mathable-og.png">
   <link rel="stylesheet" href="/social.css">
   <link rel="stylesheet" href="/online-game.css">
+  <link rel="stylesheet" href="/site-header.css">
   <link rel="stylesheet" href="/site-wallpaper.css">
   <script src="/fireworks.js" defer></script>
   <script src="/socket.io/socket.io.js" defer></script>
   <script type="module" src="/online.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/duel"><img class="brand-logo" src="/mathable_logo.svg" alt=""><span><strong>MATHABLE</strong><small>PARTIE EN LIGNE</small></span></a>
-    <nav aria-label="Navigation principale" style="display:flex;align-items:center;gap:18px">
-      <a class="quiet-link" href="/problemes">Problèmes <span aria-hidden="true">↗</span></a>
-      <a class="quiet-link" href="/duel">Compte et amis <span aria-hidden="true">↗</span></a>
+  <header class="site-header">
+    <a class="brand" href="/accueil"><img class="brand-logo" src="/mathable_logo.svg" alt=""><span><strong>MATHABLE</strong><small>CALCULER · CONNECTER · GAGNER</small></span></a>
+    <nav aria-label="Navigation principale">
+      <a href="/accueil">Accueil</a>
+      <a href="/solo">Solo</a>
+      <a href="/duel" aria-current="page">Duel</a>
+      <a href="/problemes">Problèmes</a>
     </nav>
   </header>
   <main class="page online-page">

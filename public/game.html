@@ -72,14 +72,27 @@
 @media(max-width:510px){.side{display:flex;flex-direction:column;min-width:0}.side .panel{width:100%;min-width:0}}
 @media(max-width:360px){.appbar{gap:6px}.app-actions{min-width:0;gap:3px}.select-wrap select{max-width:112px;padding:9px 26px 9px 8px;font-size:12px}.app-actions #newTop{padding:9px 8px!important}}
 @media(min-width:801px){.main{padding-top:clamp(8px,1.5vh,18px);padding-bottom:14px}.topline{margin-bottom:clamp(8px,1.2vh,14px)}.layout{grid-template-columns:minmax(0,1fr) 320px;gap:16px}.board-card{min-width:0;padding:clamp(8px,1vw,14px)}.board{width:min(100%,calc(100svh - 250px));margin-inline:auto}.side{gap:12px}}
-@media(max-height:650px) and (min-width:801px){.board{width:min(100%,calc(100svh - 220px))}.appbar{height:58px}.main{padding-top:8px}}
+@media(max-height:650px) and (min-width:801px){.board{width:min(100%,calc(100svh - 220px))}.site-header{min-height:58px}.main{padding-top:8px}}
 </style>
 <link rel="stylesheet" href="/game-theme.css">
+<link rel="stylesheet" href="/site-header.css">
 <link rel="stylesheet" href="/site-wallpaper.css">
 <script src="/fireworks.js" defer></script>
 </head>
 <body>
-<header class="appbar"><div class="brand"><img class="brand-logo" src="/mathable_logo.svg" alt=""><div><h1>MATHABLE</h1><small>calculer · connecter · gagner</small></div></div><div class="app-actions"><a class="btn" href="/problemes" style="color:#fff;background:#ffffff20;padding:9px 12px;text-decoration:none;font-size:12px">Problèmes</a><div class="select-wrap"><select id="mode"><option value="ai">Contre l’ordinateur</option><option value="local">2 joueurs</option></select><span class="material-icons-round">expand_more</span></div><button class="btn" style="color:#fff;background:#ffffff20;padding:9px 12px" id="newTop" aria-label="Nouvelle partie"><span class="material-icons-round" aria-hidden="true">restart_alt</span></button></div></header>
+<header class="site-header">
+  <a class="brand" href="/accueil"><img class="brand-logo" src="/mathable_logo.svg" alt=""><span><strong>MATHABLE</strong><small>CALCULER · CONNECTER · GAGNER</small></span></a>
+  <nav aria-label="Navigation principale">
+    <a href="/accueil">Accueil</a>
+    <a href="/solo" aria-current="page">Solo</a>
+    <a href="/duel">Duel</a>
+    <a href="/problemes">Problèmes</a>
+  </nav>
+</header>
+<div class="game-controls">
+  <div class="select-wrap"><select id="mode" aria-label="Mode de la partie"><option value="ai">Contre l’ordinateur</option><option value="local">2 joueurs</option></select><span class="material-icons-round" aria-hidden="true">expand_more</span></div>
+  <button class="btn outline" id="newTop" aria-label="Nouvelle partie"><span class="material-icons-round" aria-hidden="true">restart_alt</span></button>
+</div>
 <main class="main"><div class="topline"><div><div class="eyebrow">Table de calcul · partie en cours</div><div class="title">À vous de jouer.</div></div><div class="scores"><div class="chip active" id="p0chip"><span class="material-icons-round" style="color:#1565c0">person</span><span id="p0name">Vous</span><strong id="p0score">0</strong></div><div class="chip" id="p1chip"><span class="material-icons-round" style="color:#f48fb1">smart_toy</span><span id="p1name">IA</span><strong id="p1score">0</strong></div></div></div>
 <div class="layout"><section class="card board-card"><div class="board-head"><h2>Le plateau <span style="color:#90a4ae;font-weight:400">· 14 × 14</span></h2><div class="turn" id="turn">Votre tour</div></div><div class="board" id="board" role="group" aria-label="Plateau de Mathable, 14 lignes et 14 colonnes" aria-describedby="boardHelp"></div></section>
 <aside class="side"><section class="card panel"><h3>Votre chevalet <span id="handLabel" style="color:#90a4ae;font-weight:400">(7 tuiles)</span></h3><div class="hand" id="hand"></div><p class="helper" id="boardHelp" style="margin-top:13px">Sélectionnez une tuile, puis une case du plateau. Les calculs possibles sont mis en lumière. Utilisez les flèches pour parcourir le plateau, puis Entrée ou Espace pour placer.</p><div class="actions"><button class="btn primary" id="finish"><span class="material-icons-round" aria-hidden="true">done</span> Terminer le tour</button><button class="btn warn" id="exchange"><span class="material-icons-round">swap_horiz</span> Échanger des tuiles</button></div><div class="switchrow"><span>Aide au placement</span><label class="switch"><input id="hintsToggle" type="checkbox" aria-label="Aide au placement"><span class="slider"></span></label></div></section>
@@ -123,8 +136,5 @@ function passTurn(){if(aiBusy||state.gameOver)return;if($('mode').value==='ai'&&
 function newGame(){gameToken++;clearTimeout(aiTimer);aiTimer=null;aiBusy=false;aiLast=null;turnRackCleared=[false,false];rackClearStreak=[0,0];state=newState();draw(state,0,7);draw(state,1,7);selected=-1;exchangeMode=false;turnPlacements=[];render();snack('Nouvelle partie prête !')}
 $('finish').onclick=()=>finish();$('passTurn').onclick=passTurn;$('exchange').onclick=exchange;$('hintsToggle').onchange=render;$('newTop').onclick=()=>confirmBox('Nouvelle partie ?','La partie actuelle sera remplacée.',newGame,'Recommencer');$('mode').onchange=()=>{ $('p1name').textContent=$('mode').value==='local'?'Joueur 2':'IA';newGame()};$('rules').onclick=()=>confirmBox('Règles express','Posez une tuile v lorsque deux cases alignées sont occupées et qu’une équation donne v. Sur une case opération, seule l’opération indiquée compte. Les multiplicateurs doublent ou triplent les points.',()=>{},'Fermer');init();
 })();
-</script>
-<script>
-const homeLink=document.createElement('a');homeLink.className='btn';homeLink.href='/';homeLink.title='Retour à l’accueil';homeLink.setAttribute('aria-label','Retour à l’accueil');homeLink.style.cssText='color:#fff;background:#ffffff20;padding:9px 12px';homeLink.innerHTML='<span class="material-icons-round">home</span>';document.querySelector('.app-actions').prepend(homeLink);
 </script>
 </body></html>
