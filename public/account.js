@@ -22,7 +22,10 @@ function errorText(error){return ({
   inscription_invalide:'Vérifiez le pseudo, l’adresse e-mail et les critères du mot de passe.',
   code_expire_ou_bloque:'Code expiré ou bloqué. Demandez-en un nouveau.',
   code_incorrect:'Ce code ne correspond pas. Vérifiez le message reçu.',
+  progression_incomplete:'Jouez toutes les tuiles avant de valider la réussite.',
+  progression_invalide:'La progression du problème est invalide.',
   reinitialisation_invalide:'Vérifiez le code et les critères du nouveau mot de passe.',
+  date_invalide:'Date du problème invalide.',
   pseudo_invalide:'Un pseudo doit contenir de 3 à 20 lettres, chiffres ou _.',
   joueur_introuvable:'Aucun joueur vérifié ne porte ce pseudo.',
   demande_existante:'Une demande est déjà en cours.',
@@ -33,6 +36,9 @@ function errorText(error){return ({
 })[error.message]||'Une erreur est survenue. Réessayez.';}
 function showAuth(){byId('authView').hidden=false;byId('socialView').hidden=true;}
 function showSocial(){byId('authView').hidden=true;byId('socialView').hidden=false;}
+const accountParams=new URLSearchParams(location.search);
+const requestedProblemReturn=accountParams.get('retour')||'';
+const problemReturn=requestedProblemReturn.startsWith('/problemes')&&!requestedProblemReturn.startsWith('//')?requestedProblemReturn:'/problemes';
 function setTab(register){
   byId('loginTab').classList.toggle('active',!register);
   byId('registerTab').classList.toggle('active',register);
@@ -81,6 +87,27 @@ function validatePassword(value,input,error,showError=false){
   return !invalid;
 }
 function gameDate(game){return new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',year:'numeric'}).format(new Date(game.updated_at||game.created_at));}
+
+async function loadDailyProgress(){
+  const progress=await api('/api/problems/progress');
+  const stats=progress.stats||{};
+  byId('dailySolvedDays').textContent=stats.solvedDays||0;
+  byId('dailyStreak').textContent=stats.currentStreak||0;
+  byId('dailyAttempts').textContent=stats.totalAttempts||0;
+  const list=byId('dailyHistory');list.replaceChildren();
+  for(const entry of progress.history||[]){
+    const row=element('div','game-row');
+    row.append(element('span','person-dot',entry.solved_count>0?'✓':'·'));
+    const details=element('div','row-main');
+    const date=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${entry.puzzle_date}T00:00:00Z`));
+    details.append(element('strong','',date));
+    details.append(element('small','game-state',entry.solved_count?`Résolu · meilleur score ${entry.best_score} · ${entry.attempts} essai${entry.attempts===1?'':'s'}`:`${entry.current_score} pts · ${entry.moves?.length||0}/7 tuiles posées · ${entry.attempts} essai${entry.attempts===1?'':'s'}`));
+    row.append(details);
+    const open=element('a','button subtle row-action',entry.puzzle_date===new Date().toISOString().slice(0,10)?'Continuer':'Rejouer');open.href=`/problemes?date=${encodeURIComponent(entry.puzzle_date)}`;row.append(open);
+    list.append(row);
+  }
+  if(!(progress.history||[]).length)list.append(element('p','empty','Votre progression quotidienne apparaîtra ici.'));
+}
 
 async function loadSocial(){
   const [friends,games]=await Promise.all([api('/api/friends'),api('/api/games')]);
@@ -183,7 +210,11 @@ byId('loginForm').onsubmit=async event=>{
   event.preventDefault();const form=new FormData(event.currentTarget);
   const credentials=Object.fromEntries(form);
   credentials.remember=Boolean(form.get('remember'));
-  try{await api('/api/auth/login',{method:'POST',body:JSON.stringify(credentials)});location.reload();}
+  try{
+    await api('/api/auth/login',{method:'POST',body:JSON.stringify(credentials)});
+    if(accountParams.get('intent')==='problemes'){location.href=problemReturn;return;}
+    location.reload();
+  }
   catch(error){message(errorText(error));}
 };
 byId('registerForm').onsubmit=async event=>{
@@ -250,7 +281,10 @@ byId('joinGameForm').onsubmit=async event=>{
     return;
   }
   byId('welcomeName').textContent=currentUser.username;
+  byId('dailyProgressBlock').hidden=false;
   showSocial();
-  try{await loadSocial();}
-  catch(error){message(errorText(error));}
+  try{
+    await Promise.all([loadSocial(),loadDailyProgress()]);
+    if(accountParams.get('intent')==='problemes')message('Connecté : votre progression des problèmes est affichée ci-dessous.',true);
+  }catch(error){message(errorText(error));}
 })();

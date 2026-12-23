@@ -28,6 +28,13 @@
     </nav>
   </header>
   <main class="page daily-page">
+    <section id="dailyGate" class="daily-gate" hidden>
+      <p class="eyebrow">Votre progression vous attend</p>
+      <h1>Connectez-vous pour jouer</h1>
+      <p>Le problème quotidien est réservé aux membres afin d’enregistrer vos essais, vos scores et vos jours résolus.</p>
+      <a id="dailyLoginLink" class="button primary" href="/duel?intent=problemes">Se connecter ou créer un compte</a>
+    </section>
+    <div id="dailyGame" hidden>
     <section class="daily-heading">
       <div><p class="eyebrow">Un nouveau défi chaque jour</p><h1>Problème du jour</h1><p class="daily-intro">Posez toutes les tuiles de votre chevalet sur le plateau. Chaque coup doit former une équation valide. Pas de pioche, pas de pression : trouvez votre solution.</p></div>
       <div class="daily-date"><span>PROBLÈME</span><strong id="problemDate">—</strong><small id="problemNumber">Défi quotidien</small></div>
@@ -49,6 +56,7 @@
       </aside>
     </div>
     <section id="dailyComplete" class="daily-complete" hidden aria-live="polite"><span class="complete-mark" aria-hidden="true">✓</span><p class="eyebrow">Problème résolu</p><h2>Bravo, toutes les tuiles sont posées !</h2><p id="completeSummary">À demain pour un nouveau problème.</p><a class="button primary" href="/accueil">Retour aux modes de jeu</a></section>
+    </div>
   </main>
 </body>
 </html>

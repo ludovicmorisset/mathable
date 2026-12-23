@@ -15,6 +15,9 @@
   <link rel="stylesheet" href="/account-dashboard.css">
   <link rel="stylesheet" href="/site-header.css">
   <link rel="stylesheet" href="/site-wallpaper.css">
+  <script>
+    if(new URLSearchParams(location.search).get('intent')==='problemes')document.documentElement.classList.add('problem-auth-flow');
+  </script>
 </head>
 <body>
   <header class="site-header">
@@ -70,7 +73,7 @@
 
     <section id="socialView" hidden>
       <div class="social-heading"><div><p class="eyebrow">Connecté en tant que</p><h2 id="welcomeName"></h2></div><button id="logoutButton" class="button subtle" type="button">Déconnexion</button></div>
-      <div class="social-grid">
+      <div id="socialGrid" class="social-grid">
         <section class="section-block game-block"><div class="section-title"><span>01</span><h2>Nouvelle partie</h2></div>
           <form id="createGameForm" class="form-stack compact"><label>Jouer avec<select id="friendSelect" name="friend" required><option value="">Choisir un ami</option></select></label>
             <label>Rythme<select name="mode"><option value="turn">Tour par tour</option><option value="simultaneous">Coups simultanés</option></select></label>
@@ -83,7 +86,12 @@
           <div id="friendsList" class="list-stack"></div>
         </section>
         <section class="section-block recent-block"><div class="section-title"><span>03</span><h2>Parties en cours</h2></div><p id="gamesAttention" class="games-attention" role="status" hidden></p><div id="gamesList" class="list-stack"></div></section>
-        <section class="section-block history-block"><div class="section-title"><span>04</span><h2>Historique des parties</h2></div>
+        <section id="dailyProgressBlock" class="section-block daily-progress-block" hidden><div class="section-title"><span>04</span><h2>Problèmes quotidiens</h2></div>
+          <div class="daily-progress-stats"><div><strong id="dailySolvedDays">0</strong><small>jours résolus</small></div><div><strong id="dailyStreak">0</strong><small>jours de suite</small></div><div><strong id="dailyAttempts">0</strong><small>essais</small></div></div>
+          <div id="dailyHistory" class="list-stack"></div>
+          <a class="button primary daily-start" href="/problemes">Faire le problème du jour <span aria-hidden="true">→</span></a>
+        </section>
+        <section class="section-block history-block"><div class="section-title"><span>05</span><h2>Historique des parties</h2></div>
           <div class="history-layout"><div class="history-results"><div class="history-toolbar"><p id="historyCount" class="history-count"></p><label class="sr-only" for="historySearch">Rechercher dans l’historique</label><input id="historySearch" type="search" placeholder="Rechercher un joueur ou un code"></div><div id="historyList" class="list-stack"></div></div>
             <aside class="history-ranking"><h3>Meilleurs scores</h3><ol id="topScores" class="top-scores"></ol></aside>
           </div>

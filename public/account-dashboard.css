@@ -28,6 +28,20 @@
 .remember-choice{display:flex;align-items:center;gap:9px;width:max-content;color:var(--ink);font-size:13px;font-weight:600;cursor:pointer}
 .remember-choice input{width:16px;height:16px;margin:0;accent-color:var(--blue)}
 .social-grid>.history-block{grid-column:1/-1;padding-top:18px}
+.social-grid>.daily-progress-block{grid-column:1/-1;padding-top:18px}
+.problem-auth-flow #dailyProgressBlock{display:block!important;grid-column:1/-1;margin-bottom:18px}
+.problem-auth-flow #socialView:not([hidden]){display:block!important}
+.problem-auth-flow #socialView .social-heading{display:flex!important}
+.problem-auth-flow #dailyProgressBlock[hidden]{display:block!important}
+.problem-auth-flow #dailyProgressBlock[hidden]>*{display:block}
+.problem-auth-flow #dailyProgressBlock[hidden] .daily-progress-stats{display:grid}
+.daily-progress-block[hidden]{display:none}
+.daily-progress-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.daily-progress-stats>div{padding:12px;border:1px solid var(--line);background:#f8faf9}
+.daily-progress-stats strong,.daily-progress-stats small{display:block}
+.daily-progress-stats strong{font:700 22px 'Space Grotesk',sans-serif}
+.daily-progress-stats small{margin-top:3px;color:var(--muted);font-size:11px}
+.daily-start{margin-top:12px}
 .history-layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px;align-items:start}
 .history-results{min-width:0}
 .history-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 10px}
@@ -46,7 +60,7 @@
 .rank-details small{margin-top:3px;color:var(--muted);font-size:11px}
 @media(max-width:560px){
   .social-grid>.recent-block{grid-column:auto}
-  .social-grid>.history-block{grid-column:auto}
+  .social-grid>.history-block,.social-grid>.daily-progress-block{grid-column:auto}
   .games-attention{padding:10px 12px}
   .history-layout{grid-template-columns:1fr;gap:18px}
   .history-toolbar{align-items:stretch;flex-direction:column;gap:8px}

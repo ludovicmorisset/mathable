@@ -45,6 +45,6 @@ Variables Docker et limites de ressources: configurez-les dans `.env` (`PORT`, `
 ## Modes de jeu
 - **Partie solo** (`/solo`) : jouez contre l’ordinateur ou à deux sur le même écran.
 - **Duel en ligne** (`/duel`) : retrouvez vos amis et jouez en tour par tour ou en coups simultanés. Les coups sont validés par le serveur; en tour par tour, seul le joueur actif peut jouer.
-- **Problème du jour** (`/problemes`) : un défi commun à tous les joueurs pour une date UTC donnée. Le plateau de départ est assemblé par une suite de placements valides, et le chevalet est fourni avec un certificat de solution : les sept tuiles peuvent être jouées dans un ordre valide. Les coups sont vérifiés avec les règles partagées, le score est calculé en jeu, et le problème peut être recommencé. Aucun compte n’est requis.
+- **Problème du jour** (`/problemes`) : défi quotidien réservé aux comptes connectés. Le plateau est déterministe pour une date UTC et le chevalet est fourni avec une solution complète. Les coups et le score sont validés par le serveur; la progression, les tentatives, les scores et les jours résolus sont enregistrés dans PostgreSQL et consultables depuis le compte.
 
 Les règles, le sac et les cases spéciales partagés par le serveur et les interfaces navigateur viennent de `public/game-rules.js`; la validation serveur reste la référence pour les parties en ligne.

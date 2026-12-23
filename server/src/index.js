@@ -16,6 +16,7 @@ import {sendBrandedEmail,sendCodeEmail} from './email.js';
 import {runMigrations} from './migrations.js';
 import {createAuthAttemptStore,createPostgresRateLimitStore} from './auth-attempts.js';
 import {registerPageRoutes} from './pages.js';
+import {validateDailyProgress} from './daily-progress.js';
 
 const {Pool}=pg;
 const publicDirectory=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../public');
@@ -77,8 +78,13 @@ const cacheSessionTimer=setInterval(()=>{
 cacheSessionTimer.unref();
 const asyncHandler=handler=>(req,res,next)=>Promise.resolve(handler(req,res,next)).catch(next);
 
-app.use(express.static(publicDirectory));
-registerPageRoutes(app,publicDirectory);
+registerPageRoutes(app,publicDirectory,{
+  resolveSession,
+  sessionId,
+  staticMiddleware:express.static(publicDirectory,{fallthrough:true,setHeaders(res,filePath){
+    if(['daily.html','daily.js','daily-problems.js'].includes(path.basename(filePath)))res.setHeader('Cache-Control','no-store');
+  }})
+});
 
 for(const method of ['get','post','put','patch','delete']){
   const register=app[method].bind(app);
@@ -303,6 +309,53 @@ async function notifyGameEvent({gameId,state,event,requesterSeat}){
   const message=state.abandoned?`La partie s’est terminée d’un commun accord. ${resultLabel}.`:`${resultLabel}.`;
   await Promise.all(players.map((player,index)=>sendBrandedEmail({to:player.email,subject:'Résultat de votre partie Mathable',title:'Partie terminée',message,details:[['Votre score',scores[index]],['Score de '+players[1-index].username,scores[1-index]],['Résultat',resultLabel],['Partie',state.code]]})));
 }
+
+app.get('/api/problems/progress',auth,async(req,res)=>{
+  const result=await pool.query(`SELECT puzzle_date,attempts,solved_count,best_score,current_score,moves,completed_at,started_at,updated_at
+    FROM daily_problem_progress WHERE user_id=$1 ORDER BY puzzle_date DESC LIMIT 366`,[req.user.id]);
+  const today=new Date().toISOString().slice(0,10);
+  const history=result.rows.map(row=>({...row,puzzle_date:new Date(row.puzzle_date).toISOString().slice(0,10)}));
+  const todayProgress=history.find(row=>row.puzzle_date===today)||null;
+  const streak=history.filter(row=>row.solved_count>0).map(row=>row.puzzle_date).sort().reverse();
+  let currentStreak=0;
+  let expected=today;
+  if(!streak.includes(today))expected=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  for(const solvedDate of streak){
+    if(solvedDate!==expected)break;
+    currentStreak++;
+    expected=new Date(Date.parse(`${expected}T00:00:00Z`)-86400000).toISOString().slice(0,10);
+  }
+  res.json({today:todayProgress,history,stats:{solvedDays:history.filter(row=>row.solved_count>0).length,totalAttempts:history.reduce((total,row)=>total+row.attempts,0),currentStreak}});
+});
+
+app.put('/api/problems/progress/:date',auth,async(req,res)=>{
+  const puzzleDate=String(req.params.date||'');
+  const moves=Array.isArray(req.body?.moves)?req.body.moves:null;
+  const progress=validateDailyProgress(puzzleDate,moves);
+  if(!progress.ok)return res.status(400).json({error:progress.error});
+  if(req.body?.solved===true&&!progress.solved)return res.status(400).json({error:'progression_incomplete'});
+  const reset=req.body?.reset===true;
+  const newAttempt=req.body?.newAttempt===true;
+  if(reset&&(!progress.ok||progress.moves.length!==0))return res.status(400).json({error:'progression_invalide'});
+  try{
+    const result=await pool.query(`INSERT INTO daily_problem_progress(user_id,puzzle_date,attempts,solved_count,best_score,current_score,moves,completed_at,updated_at)
+      VALUES($1,$2,1,$3,CASE WHEN $3=1 THEN $4 ELSE 0 END,$5,$6::jsonb,CASE WHEN $3=1 THEN now() ELSE NULL END,now())
+      ON CONFLICT(user_id,puzzle_date) DO UPDATE SET
+        attempts=daily_problem_progress.attempts+CASE WHEN $8::BOOLEAN AND daily_problem_progress.moves='[]'::jsonb AND daily_problem_progress.solved_count=0 THEN 1 ELSE 0 END,
+        solved_count=CASE WHEN $7::BOOLEAN THEN daily_problem_progress.solved_count ELSE daily_problem_progress.solved_count+EXCLUDED.solved_count END,
+        best_score=CASE WHEN $7::BOOLEAN THEN daily_problem_progress.best_score ELSE GREATEST(daily_problem_progress.best_score,EXCLUDED.best_score) END,
+        current_score=EXCLUDED.current_score,
+        moves=EXCLUDED.moves,
+        completed_at=CASE WHEN $7::BOOLEAN THEN daily_problem_progress.completed_at WHEN EXCLUDED.solved_count=1 THEN now() ELSE daily_problem_progress.completed_at END,
+        started_at=CASE WHEN $8::BOOLEAN THEN now() ELSE daily_problem_progress.started_at END,
+        updated_at=now()
+      RETURNING puzzle_date,attempts,solved_count,best_score,current_score,moves,completed_at,started_at,updated_at`,[req.user.id,puzzleDate,progress.solved?1:0,progress.score,progress.score,JSON.stringify(progress.moves),reset,newAttempt]);
+    res.json({...result.rows[0],puzzle_date:puzzleDate,solved:progress.solved,remaining:progress.remaining});
+  }catch(error){
+    console.error('Enregistrement de progression quotidienne impossible:',error.message);
+    res.status(503).json({error:'base_indisponible'});
+  }
+});
 
 registerSocialApi(app,{pool,auth,notifyGameCreated});
 app.get('/api/health',(req,res)=>res.json({ok:true,bag:makeBag().length}));
